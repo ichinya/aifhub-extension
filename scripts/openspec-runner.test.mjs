@@ -58,7 +58,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.3.1');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.requiresNode, '>=20.19.0');
     assert.equal(result.nodeVersion, '20.19.0');
@@ -79,7 +79,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.4.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.latestReviewedVersion, '1.17.0');
     assert.equal(result.versionOutdated, true);
@@ -96,7 +96,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.4.1');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.reason, null);
   });
@@ -111,7 +111,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.5.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.reason, null);
   });
@@ -126,7 +126,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.6.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.reason, null);
   });
@@ -141,7 +141,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.7.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.reason, null);
   });
@@ -156,7 +156,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.8.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.latestReviewedVersion, '1.17.0');
     assert.equal(result.versionOutdated, true);
@@ -173,7 +173,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.9.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.latestReviewedVersion, '1.17.0');
     assert.equal(result.versionOutdated, true);
@@ -190,7 +190,7 @@ describe('detectOpenSpec', () => {
     assert.equal(result.canValidate, true);
     assert.equal(result.canArchive, true);
     assert.equal(result.version, '1.17.0');
-    assert.equal(result.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(result.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(result.versionSupported, true);
     assert.equal(result.latestReviewedVersion, '1.17.0');
     assert.equal(result.versionOutdated, false);
