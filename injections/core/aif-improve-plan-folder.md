@@ -83,6 +83,24 @@ Before selecting or changing a capability, inventory accepted specs under `opens
 
 Before refining implementation-dependent artifacts, refresh the relevant implementation, nearby tests, configuration, and docs outside `openspec/` in a read-only pass proportional to the proposed changes. Resolve the actual target repository if it differs from `planningHome.root`; ask only when context cannot identify it. For greenfield work, inspect existing structure and setup docs. Separate observed facts, assumptions, and proposals; cite direct file evidence, disclose unavailable source, and surface conflicts between accepted specs and code before a dependent design decision. Do not defer this discovery into generic future codebase-exploration tasks.
 
+#### Optional hypothesis binding
+
+For an existing explicitly selected binding, or when the user asks about its freshness, use this read-only command from the project root during preview:
+
+```bash
+ai-factory aifhub-plan-context hypothesis status --change <change-id> --json
+```
+
+An empty `bindings` array means this change has no recorded link. For each requested binding report `current`, `stale` or `unknown` with its reason and provenance. A stale link calls for owner review. Preserve the committed scope, old binding and recorded outcome during preview. Verification and completion results do not evaluate an experiment.
+
+Only after an explicit research rebase, once the planning owner has applied and validated the updated proposal and the user has selected the accepted revision for binding, run:
+
+```bash
+ai-factory aifhub-plan-context hypothesis bind --change <change-id> --hypothesis <HYP-id> --revision <revision> --json
+```
+
+Ordinary refinement proceeds without these operations. For the exact invocations above, exit code `2` with the single stdout line `Plan resolver: invalid_arguments` identifies an older resolver. Report `hypothesis binding unavailable` for the requested operation. Surface other failures using their bounded reason; only a successful status with an empty collection establishes the absence of links.
+
 #### Task Quality Refinement
 
 When refining an OpenSpec-native change, audit normalized task quality across the canonical artifacts:
