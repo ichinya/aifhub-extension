@@ -2,6 +2,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { access, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -520,6 +521,116 @@ describe('AIFHub installed command wrappers', () => {
     assert.equal(invalid.exitCode, 2);
     assert.deepEqual(JSON.parse(invalid.stdout), { ok: false, error: 'invalid_task_arguments' });
     assert.equal(await pathExists(path.join(root, 'out.json')), false);
+    assert.equal(await pathExists(path.join(root, '.ai-factory/state')), false);
+  });
+
+  it('runs the upstream retry hypothesis from conditional through bound and stale in an installed project', async () => {
+    const root = path.join(tmpDir, 'installed-hypothesis-project');
+    const wrapper = 'aifhub-plan-context';
+    const extension = await copyRealWrapperLayout(root, wrapper);
+    const change = 'fixture-change';
+    const proposalPath = path.join(root, 'openspec/changes', change, 'proposal.md');
+    const researchPath = path.join(root, '.ai-factory/RESEARCH.md');
+    const stateDir = path.join(root, '.ai-factory/state');
+    await cp(path.join(REPO_ROOT, 'test/fixtures/openspec-valid-change/openspec'), path.join(root, 'openspec'), { recursive: true });
+    await writeFile(path.join(root, '.ai-factory/config.yaml'), 'aifhub:\n  tools:\n    openspec: true\n');
+    await writeFile(path.join(root, '.gitignore'), '/.ai-factory/state/\n');
+    await execFileAsync('git', ['init', '--quiet'], { cwd: root, windowsHide: true });
+    assert.equal(await pathExists(path.join(root, 'scripts')), false);
+    assert.equal(await pathExists(path.join(root, '.agents/skills')), false);
+    const run = async (args, expectedCode = 0) => {
+      const response = await runWrapperHarness(root, extension, wrapper, [...args, '--json']);
+      assert.equal(response.exitCode, expectedCode, response.stderr || response.stdout);
+      assert.equal(response.stderr, '');
+      return JSON.parse(response.stdout);
+    };
+    const status = ['hypothesis', 'status', '--change', change];
+    const bind = ['hypothesis', 'bind', '--change', change, '--hypothesis', 'HYP-001', '--revision', '1'];
+    const originalProposal = await readFile(proposalPath, 'utf8');
+    assert.deepEqual(await run(status), { ok: true, bindings: [] });
+    assert.deepEqual(await run(['hypothesis', 'status', '--change', 'unknown-change'], 2), { ok: false, error: 'change_not_found' });
+    assert.equal(await readFile(proposalPath, 'utf8'), originalProposal);
+    assert.equal(await pathExists(stateDir), false);
+
+    // lee-to/ai-factory@6106c55, skills/aif-explore/examples/RETRY-HYPOTHESIS.md
+    // Git blob 9a95adad82eca8c1d468a566ee34c34788c6efcf. Use its rows under the persisted research H3.
+    const source = 'This example, SYN-001 revision 1, section 1';
+    const conditions = 'A retry can recover a response; the receiver must handle duplicate delivery';
+    const criterion = 'During EXP-001 revision 1, control and fault cases each record exactly one action, and the client receives a reply within two attempts';
+    const constraints = 'In-memory simulation only; no network, files, secrets, paid services, or real effects; stop on unexpected faults, more than two attempts, or 1000 ms budget';
+    const conditional = 'accepted only if the user approves this experiment; the claim remains unproven';
+    const card = [
+      '### HYP-001, revision 1: proposed interpretation', '', '| Field | Value |', '|-------|-------|',
+      '| Project scope | Disposable in-memory client/service; one benign action, one lost response, at most one retry |',
+      `| Source | ${source} |`, `| Source claim and conditions | ${conditions} |`,
+      '| Hypothesis | If the client retries once after losing the response, it will receive a reply with exactly one action recorded, because the interruption might have occurred before the action. |',
+      '| Baseline | unknown until the control is measured; no existing-project baseline |',
+      `| Decision criterion and window | ${criterion} |`, `| Balancing constraints / stop conditions | ${constraints} |`,
+      `| Planning status | ${conditional} |`,
+      '| Experiment | EXP-001 revision 1: control without loss, then identical fresh service with first response dropped after the effect; independent effect sink counts actions |',
+      '| Outcome | not_evaluated |'
+    ].join('\n');
+    const saveResearch = async (summary, selectedCard) => {
+      const sha = createHash('sha256').update(summary + '\n').digest('hex');
+      const meta = `Source: .ai-factory/RESEARCH.md (Active Summary, Updated: 2026-11-28, SHA256: ${sha})`;
+      await writeFile(proposalPath, `${originalProposal}\n## Research Context\n\n${meta}\n\n${summary}\n`);
+      const research = ['# Research', 'Updated: 2026-11-28', '', '## Active Summary', '<!-- aif:active-summary:start -->',
+        summary, '<!-- aif:active-summary:end -->', '', '## Project hypotheses', '', selectedCard, '', '## Sessions', ''].join('\n');
+      await writeFile(researchPath, research);
+      return research;
+    };
+    await saveResearch('HYP-001 revision 1, source SYN-001 revision 1 section 1: accepted action is the local EXP-001 revision 1 evaluation, not adoption of the claim.', card);
+    assert.deepEqual(await run(bind, 2), { ok: false, error: 'hypothesis_not_accepted' });
+    assert.equal(await pathExists(stateDir), false);
+
+    const agreed = `HYP-001 revision 1. Accepted action: evaluate EXP-001 revision 1. ${source}. ${conditions}. ${criterion}. ${constraints}.`;
+    const accepted = await saveResearch(agreed, card.replace(conditional, 'accepted'));
+    const snapshot = await readFile(proposalPath, 'utf8');
+    const binding = await run(bind);
+    assert.equal(binding.created, true);
+    const file = path.join(stateDir, change, 'hypothesis-links', binding.binding_id + '.json');
+    const saved = await readFile(file, 'utf8');
+    const record = JSON.parse(saved);
+    assert.equal(record.hypothesis.id, 'HYP-001');
+    assert.equal(record.hypothesis.revision, 1);
+    assert.deepEqual(record.experiment, { id: 'EXP-001', revision: 1 });
+    assert.equal(Object.hasOwn(record, 'outcome'), false);
+    const qaDir = path.join(root, '.ai-factory/qa', change);
+    assert.equal(await pathExists(qaDir), false);
+    await mkdir(qaDir, { recursive: true });
+    const qaReport = '# Verification\n\nStatus: PASS\n';
+    await writeFile(path.join(qaDir, 'verify.md'), qaReport);
+    const current = await run(status);
+    assert.deepEqual(current.bindings.map(row => [row.binding_id, row.status]), [[binding.binding_id, 'current']]);
+    assert.equal(Object.hasOwn(current.bindings[0], 'outcome'), false);
+
+    const revised = accepted.replace(`| Source | ${source} |`, `| Source | ${source.replace('revision 1', 'revision 2')} |`);
+    await writeFile(researchPath, revised);
+    const stale = await run(status);
+    assert.deepEqual(stale.bindings.map(row => [row.binding_id, row.status, row.reasons]), [[binding.binding_id, 'stale', ['source_changed']]]);
+    assert.equal(Object.hasOwn(stale.bindings[0], 'outcome'), false);
+    assert.equal(await readFile(researchPath, 'utf8'), revised);
+    assert.equal(await readFile(proposalPath, 'utf8'), snapshot);
+    assert.equal(await readFile(file, 'utf8'), saved);
+    assert.equal(await readFile(path.join(qaDir, 'verify.md'), 'utf8'), qaReport);
+  });
+
+  it('keeps ordinary list, resolve and task available without the optional hypothesis module', async () => {
+    const root = path.join(tmpDir, 'ordinary-plan-project');
+    const wrapper = 'aifhub-plan-context';
+    const extension = await copyRealWrapperLayout(root, wrapper);
+    await rm(path.join(extension, 'scripts/hypothesis-link.mjs'));
+    await cp(path.join(REPO_ROOT, 'test/fixtures/openspec-valid-change/openspec'), path.join(root, 'openspec'), { recursive: true });
+    await writeFile(path.join(root, '.ai-factory/config.yaml'), 'aifhub:\n  tools:\n    openspec: true\n');
+    for (const [args, key, expected] of [
+      [['list'], 'ok', true],
+      [['resolve', '--change', 'fixture-change'], 'plan_id', 'fixture-change'],
+      [['task', '--change', 'fixture-change', '--task', '1.1'], 'task_id', '1.1']
+    ]) {
+      const result = await runWrapperHarness(root, extension, wrapper, [...args, '--json']);
+      assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+      assert.deepEqual(JSON.parse(result.stdout)[key], expected);
+    }
     assert.equal(await pathExists(path.join(root, '.ai-factory/state')), false);
   });
 

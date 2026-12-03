@@ -86,6 +86,17 @@ function extractFencedBlockAfter(markdown, anchor) {
 }
 
 describe('aif-plan OpenSpec-native planning contract', () => {
+  it('binds an explicitly selected hypothesis only after the planning owner has validated the saved snapshot', async () => {
+    const injection = await readRepoFile('injections/core/aif-plan-plan-folder.md');
+    const native = extractSection(injection, 'OpenSpec-native mode');
+    const section = native.split('#### Optional hypothesis binding')[1]?.split('\n#### ')[0];
+    assert.ok(section, 'missing OpenSpec hypothesis binding guidance');
+    assertOrder(section, ['explicitly selects', 'saved and validated', 'ai-factory aifhub-plan-context hypothesis bind --change <change-id> --hypothesis <HYP-id> --revision <revision> --json'], 'binding admission');
+    assertIncludes(section, 'Plan resolver: invalid_arguments', 'older installations');
+    assertIncludes(section, 'hypothesis binding unavailable', 'explicit request on older installations');
+    assertNotIncludes(extractSection(injection, 'Legacy AI Factory-only mode'), 'hypothesis bind', 'legacy planning');
+  });
+
   it('defines mode-gated OpenSpec-native and legacy sections', async () => {
     const injection = await readRepoFile('injections/core/aif-plan-plan-folder.md');
     const openspec = extractSection(injection, 'OpenSpec-native mode');

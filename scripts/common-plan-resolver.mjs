@@ -202,6 +202,10 @@ function computeSourceRevision(documents) {
 function sha256(value) { return createHash('sha256').update(value).digest('hex'); }
 
 export async function resolvePlanContextCommand(argv = process.argv.slice(2), options = {}) {
+  if (argv[0] === 'hypothesis') {
+    const { runHypothesisCommand } = await import('./hypothesis-link.mjs');
+    return runHypothesisCommand(argv.slice(1), options);
+  }
   if (argv[0] === 'task') {
     return runTaskContextCommand(argv.slice(1), options);
   }
@@ -255,5 +259,14 @@ function invalid({ jsonOutput, stdout }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  process.exitCode = await resolvePlanContextCommand();
+  // Lazy command modules can import this resolver, so let its evaluation finish first.
+  resolvePlanContextCommand().then(exitCode => {
+    process.exitCode = exitCode;
+    if (process.argv[2] === 'hypothesis' && ['DEBUG', 'TRACE'].includes(process.env.LOG_LEVEL?.toUpperCase())) {
+      process.stderr.write(`[FIX:223] hypothesis CLI exit=${exitCode}\n`);
+    }
+  }, () => {
+    process.stderr.write('Plan resolver failed: command_dispatch_failed\n');
+    process.exitCode = 1;
+  });
 }
