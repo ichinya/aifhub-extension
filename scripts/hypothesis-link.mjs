@@ -725,8 +725,17 @@ async function selectedResearch(root, inputs, snap) {
 }
 
 // The upstream summary digest deliberately omits standalone Source: lines.
+const standaloneSourceLine = /^\s*Source:\s/u;
+function sourceLines(summary) {
+  return summary.split('\n').filter(line => standaloneSourceLine.test(line)).map(line => line.trimEnd());
+}
+
+function sourceLinesChanged(liveBlocks, pinnedBlock) {
+  return liveBlocks.flatMap(sourceLines).join('\n') !== sourceLines(pinnedBlock).join('\n');
+}
+
 function sourceLinesDigest(summary) {
-  const sources = summary.split('\n').filter(line => /^\s*Source:\s/u.test(line)).map(line => line.trimEnd());
+  const sources = sourceLines(summary);
   return sources.length ? digest(JSON.stringify(sources)) : null;
 }
 
@@ -750,19 +759,21 @@ async function prepare(root, args) {
   const card = selectedCard(cards, args.rev);
   if (card.status !== 'accepted') refuse('hypothesis_not_accepted');
   if (checkSuccessor(cards, { id: args.hyp, revision: args.rev }, card)) refuse('hypothesis_superseded');
+  const pinned = acceptedActionBlock(snap.summary, args);
   // Source metadata can change without changing the Active Summary digest.
-  // Recheck live disclosure on both calls to prepare, before forming the record.
+  // Confirm the selected live citation, including its revision and disclosure.
   if (live.summary !== snap.summary) {
-    if (redaction.test(card.source)) {
+    const blocks = hypothesisBlocks(live.summary, args.hyp, args.rev);
+    if (redaction.test(card.source) || sourceLinesChanged(blocks, pinned.block)) {
       await permittedSource(root, card.source, acceptedActionBlock(live.summary, args).block);
-    } else if (await summaryRestrictsSource(hypothesisBlocks(live.summary, args.hyp, args.rev), parseSourceCitation(card.source))) {
+    } else if (await summaryRestrictsSource(blocks, parseSourceCitation(card.source))) {
       refuse('source_revision_unavailable');
     }
   }
-  const { experiment, source } = await committedTerms(root, acceptedActionBlock(snap.summary, args), card);
+  const { experiment, source } = await committedTerms(root, pinned, card);
   const change = { id: args.id, research_path: snap.researchPath, summary_sha256: snap.sha };
-  const sourceLines = sourceLinesDigest(snap.summary);
-  if (sourceLines) change.source_lines_sha256 = sourceLines;
+  const sourceDigest = sourceLinesDigest(snap.summary);
+  if (sourceDigest) change.source_lines_sha256 = sourceDigest;
   const hypothesis = { id: args.hyp, revision: args.rev, sha256: termsDigest(card, source.sha256 ?? null, experiment), criterion_sha256: digest(card.criterion) };
   const binding_id = bindingId(change, hypothesis);
   const record = { schema: 'aifhub.hypothesis-link.v1', owner: 'aifhub-plan-context', binding_id, change, hypothesis, source, experiment };
@@ -907,12 +918,29 @@ function validateRecord(record, id, fileId) {
       || experiment.revision <= 0))) refuse('binding_invalid');
 }
 
+async function confirmHistoricalSource(root, previous, current, block, allowSourceLineRebase) {
+  try {
+    await permittedSource(root, previous, block);
+    return;
+  } catch (error) {
+    if (!allowSourceLineRebase || !(error instanceof BindingError) || error.message !== 'source_revision_unavailable') throw error;
+  }
+  // A legacy ID pins all summary lines except standalone Source: metadata.
+  // Confirm the replacement there and in the full action. The unchanged text
+  // must also admit the stored revision when its historical citation is restored.
+  await permittedSource(root, current, sourceLines(block).join('\n'));
+  await permittedSource(root, current, block);
+  const pinnedLines = block.split('\n').filter(line => !standaloneSourceLine.test(line));
+  await permittedSource(root, previous, [...pinnedLines, 'Source: ' + previous].join('\n'));
+}
+
 async function inspectCard(root, record, live, committedSummary, row) {
   const { hypothesis, source, experiment } = record;
   const cards = cardsForHypothesis(live.body, hypothesis.id);
   const card = selectedCard(cards, hypothesis.revision);
+  const liveBlocks = hypothesisBlocks(live.summary, hypothesis.id, hypothesis.revision);
   if (redaction.test(card.source) || source.provenance === 'redacted'
-    || await summaryRestrictsSource(hypothesisBlocks(live.summary, hypothesis.id, hypothesis.revision), parseSourceCitation(card.source))) {
+    || await summaryRestrictsSource(liveBlocks, parseSourceCitation(card.source))) {
     row.provenance = 'redacted';
     refuse('source_revision_unavailable');
   }
@@ -927,7 +955,8 @@ async function inspectCard(root, record, live, committedSummary, row) {
   const reasons = [];
   if (superseded) reasons.push('hypothesis_superseded');
   if (card.status !== 'accepted') reasons.push('planning_status_changed');
-  if (observed.sha256 !== source.sha256) reasons.push('source_changed');
+  const sourceChanged = observed.sha256 !== source.sha256;
+  if (sourceChanged) reasons.push('source_changed');
   if ((exp[0]?.id ?? null) !== (experiment?.id ?? null) || (exp[0]?.revision ?? null) !== (experiment?.revision ?? null)) reasons.push('experiment_changed');
   // Keep the pinned source and EXP here so their drift cannot masquerade as changed terms.
   const sameTerms = termsDigest(card, source.sha256, experiment) === hypothesis.sha256;
@@ -936,9 +965,19 @@ async function inspectCard(root, record, live, committedSummary, row) {
       ? 'criterion_changed' : 'hypothesis_changed');
   }
   // Validate the historical source against its own action even when the live card has changed.
-  const pinned = acceptedActionBlock(committedSummary, { hyp: hypothesis.id, rev: hypothesis.revision });
+  const selected = { hyp: hypothesis.id, rev: hypothesis.revision };
+  const pinned = acceptedActionBlock(committedSummary, selected);
+  if (live.summary !== committedSummary && sourceLinesChanged(liveBlocks, pinned.block)) {
+    row.research_drift = true;
+    await permittedSource(root, card.source, acceptedActionBlock(live.summary, selected).block);
+  }
   if (reasons.length) {
-    await permittedSource(root, source.ref, pinned.block);
+    const legacySourceChanged = sourceChanged && !record.change.source_lines_sha256;
+    if (legacySourceChanged && await summaryRestrictsSource([pinned.block, ...liveBlocks], parseSourceCitation(source.ref))) {
+      row.provenance = 'redacted';
+      refuse('source_revision_unavailable');
+    }
+    await confirmHistoricalSource(root, source.ref, card.source, pinned.block, legacySourceChanged);
     confirmCommittedExperiment(pinned.fields, experiment, card);
     if (sameTerms) confirmAgreedFields(pinned.fields, card);
   }
@@ -1003,7 +1042,8 @@ export async function runHypothesisCommand(argv, options = {}) {
     if (status && level !== 'INFO' && result.ok) {
       const unknownSources = result.bindings.filter(row => row.reasons.includes('source_revision_unavailable')).length;
       const uncommittedActions = result.bindings.filter(row => row.reasons.includes('action_not_committed')).length;
-      stderr.write('[FIX:223] hypothesis.status sources_unavailable=' + unknownSources + ' actions_uncommitted=' + uncommittedActions + '\n');
+      const changedSources = result.bindings.filter(row => row.reasons.includes('source_changed')).length;
+      stderr.write('[FIX:223] hypothesis.status sources_unavailable=' + unknownSources + ' actions_uncommitted=' + uncommittedActions + ' sources_changed=' + changedSources + '\n');
     }
   }
   return result.ok ? 0 : 2;

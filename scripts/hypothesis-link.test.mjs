@@ -60,7 +60,7 @@ async function fixture(t, lang = 'en', options = {}) {
 async function command(root, args, options = {}) {
   let stdout = '', stderr = '';
   const code = await resolvePlanContextCommand(['hypothesis', ...args, '--json'], {
-    ...options, rootDir: root, logLevel: 'INFO', stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } }
+    ...options, rootDir: root, logLevel: options.logLevel ?? 'INFO', stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } }
   });
   return { code, stdout, stderr };
 }
@@ -204,6 +204,12 @@ test('source agreement rechecks an ambiguous historical binding even after the l
   assert.equal(row.status, 'unknown');
   assert.deepEqual(row.reasons, ['source_revision_unavailable']);
   assert.deepEqual(await treeSnapshot(root), before);
+
+  const research = await readFile(live, 'utf8');
+  await writeFile(live, research.replace('| Planning status | accepted |', '| Planning status | rejected |'));
+  const [afterRejection] = await status(root);
+  assert.equal(afterRejection.status, 'unknown');
+  assert.deepEqual(afterRejection.reasons, ['source_revision_unavailable']);
 });
 
 const editionOne = 'guide.md (edition 1), section 2';
@@ -1246,19 +1252,78 @@ for (const [name, opts] of Object.entries({
   });
 }
 
-test('source-only rebase preserves the old binding and publishes the new source once', async t => {
+function standaloneSource(revision) {
   const base = documents('en', {}).summary.replace(fields[1] + '. ', '');
-  const make = revision => {
-    const ref = 'SYN-001 revision ' + revision + ' section 1';
-    return { ...sourceCard(ref), summary: base + '\nSource: ' + ref, hash: sha256(base + '\n') };
-  };
-  const { root } = await fixture(t, 'en', make(1));
+  const ref = 'SYN-001 revision ' + revision + ' section 1';
+  return { ...sourceCard(ref), summary: base + '\nSource: ' + ref, hash: sha256(base + '\n') };
+}
+
+test('live public source revision must agree before bind and when reading an existing link', async t => {
+  const { root } = await fixture(t, 'en', standaloneSource(1));
+  const live = path.join(root, source);
+  const agreed = await readFile(live, 'utf8');
+  const changed = agreed.replace('Source: SYN-001 revision 1', 'Source: SYN-001 revision 2');
+  await writeFile(live, changed);
+  const rejected = await bind(root);
+  assert.equal(rejected.code, 2, rejected.stdout);
+  assert.deepEqual(await status(root), []);
+  await assert.rejects(stat(path.join(root, 'local-state')), { code: 'ENOENT' });
+
+  await writeFile(live, agreed);
+  const first = await bind(root);
+  assert.equal(first.code, 0, first.stdout);
+  assert.equal((await status(root))[0].status, 'current');
+  await writeFile(live, changed);
+  const before = await treeSnapshot(root);
+  const [row] = await status(root);
+  assert.equal(row.status, 'unknown');
+  assert.deepEqual(row.reasons, ['source_revision_unavailable']);
+  assert.equal(row.research_drift, true);
+  assert.deepEqual(await treeSnapshot(root), before);
+});
+
+test('changing another hypothesis source in the same summary keeps the selected link current', async t => {
+  const action = documents('en', {}).summary.replace(fields[1] + '. ', '');
+  const secondHypothesis = text => text.replace('HYP-001', 'HYP-002').replace('EXP-001', 'EXP-002');
+  const secondAction = secondHypothesis(action);
+  const sourceLine = 'Source: ' + fields[1];
+  const summary = revision => action + '\n' + sourceLine + '\n\n' + secondAction + '\n' +
+    'Source: SYN-001 revision ' + revision + ' section 1';
+  const { root } = await fixture(t, 'en', {
+    summary: summary(1), hash: sha256(action + '\n\n' + secondAction + '\n'),
+    cards: card => card + '\n\n' + secondHypothesis(card)
+  });
+  const first = await bind(root);
+  const second = await command(root, ['bind', '--change', change, '--hypothesis', 'HYP-002', '--revision', '1']);
+  assert.equal(first.code, 0, first.stdout);
+  assert.equal(second.code, 0, second.stdout);
+  const firstId = JSON.parse(first.stdout).binding_id, secondId = JSON.parse(second.stdout).binding_id;
+  assert.notEqual(firstId, secondId);
+  assert.deepEqual((await status(root)).map(row => row.status), ['current', 'current']);
+
+  const live = path.join(root, source);
+  const original = await readFile(live, 'utf8');
+  await writeFile(live, original.replace(summary(1), summary(2)));
+  const rows = await status(root);
+  assert.equal(rows.length, 2);
+  const selected = rows.find(row => row.binding_id === firstId);
+  assert.equal(selected.status, 'current');
+  assert.deepEqual(selected.reasons, []);
+  assert.equal(selected.research_drift, false);
+  const changed = rows.find(row => row.binding_id === secondId);
+  assert.equal(changed.status, 'unknown');
+  assert.deepEqual(changed.reasons, ['source_revision_unavailable']);
+  assert.equal(changed.research_drift, true);
+});
+
+test('source-only rebase preserves the old binding and publishes the new source once', async t => {
+  const { root } = await fixture(t, 'en', standaloneSource(1));
   const first = await bind(root);
   assert.equal(first.code, 0, first.stdout);
   const old = JSON.parse(first.stdout).binding_id;
   const pathname = path.join(root, dataDir, old + '.json');
   const bytes = await readFile(pathname);
-  const next = documents('en', make(2));
+  const next = documents('en', standaloneSource(2));
   await writeFile(path.join(root, source), next.research);
   await writeFile(path.join(root, 'openspec/changes', change, 'proposal.md'), next.proposal);
   const second = await bind(root);
@@ -1315,9 +1380,8 @@ test('QA enrollment survives bind in the configured state directory', async t =>
   assert.deepEqual(projected.changed_paths, []);
 });
 
-test('rebinding an unchanged legacy source-line record reuses its original ID and bytes', async t => {
-  const base = documents('en', {}).summary.replace(fields[1] + '. ', '');
-  const { root } = await fixture(t, 'en', { summary: base + '\nSource: ' + fields[1], hash: sha256(base + '\n') });
+async function legacySourceFixture(t) {
+  const { root } = await fixture(t, 'en', standaloneSource(1));
   const result = await bind(root);
   assert.equal(result.code, 0, result.stdout);
   const dir = path.join(root, dataDir);
@@ -1328,8 +1392,78 @@ test('rebinding an unchanged legacy source-line record reuses its original ID an
   const bytes = JSON.stringify(record, null, 2) + '\n';
   await writeFile(path.join(dir, record.binding_id + '.json'), bytes);
   await rm(modernFile);
+  return { root, dir, record, bytes };
+}
+
+test('rebinding an unchanged legacy source-line record reuses its original ID and bytes', async t => {
+  const { root, dir, record, bytes } = await legacySourceFixture(t);
   assert.deepEqual(JSON.parse((await bind(root)).stdout), { ok: true, binding_id: record.binding_id, created: false });
   assert.equal((await status(root))[0].status, 'current');
   assert.deepEqual(await readdir(dir), [record.binding_id + '.json']);
   assert.equal(await readFile(path.join(dir, record.binding_id + '.json'), 'utf8'), bytes);
+});
+
+test('legacy source-only rebase preserves history and identifies both revisions', async t => {
+  const { root, dir, record, bytes } = await legacySourceFixture(t);
+  assert.equal((await status(root))[0].status, 'current');
+  const updated = documents('en', standaloneSource(2));
+  await writeFile(path.join(root, source), updated.research);
+  await writeFile(path.join(root, 'openspec/changes', change, 'proposal.md'), updated.proposal);
+  const next = await bind(root);
+  assert.equal(next.code, 0, next.stdout);
+  const freshId = JSON.parse(next.stdout).binding_id;
+  assert.notEqual(freshId, record.binding_id);
+  const rows = await status(root);
+  assert.equal(rows.length, 2);
+  const previous = rows.find(row => row.binding_id === record.binding_id);
+  assert.equal(previous.status, 'stale');
+  assert.ok(previous.reasons.includes('source_changed') || previous.reasons.includes('change_changed'));
+  assert.equal(rows.find(row => row.binding_id === freshId).status, 'current');
+  assert.equal(await readFile(path.join(dir, record.binding_id + '.json'), 'utf8'), bytes);
+
+  for (const [before, after, reason] of [
+    ['| Planning status | accepted |', '| Planning status | rejected |', 'planning_status_changed'],
+    ['| Decision criterion and window | one effect within two attempts |', '| Decision criterion and window | one effect |', 'criterion_changed']
+  ]) {
+    await t.test('public source stays stale alongside ' + reason, async () => {
+      await writeFile(path.join(root, source), updated.research.replace(before, after));
+      const currentRows = await status(root);
+      const historical = currentRows.find(row => row.binding_id === record.binding_id);
+      assert.equal(historical.status, 'stale');
+      assert.deepEqual(historical.reasons.sort(), [reason, 'source_changed'].sort());
+      assert.equal(historical.provenance, 'available');
+      const latest = currentRows.find(row => row.binding_id === freshId);
+      assert.equal(latest.status, 'stale');
+      assert.deepEqual(latest.reasons, [reason]);
+      assert.equal(await readFile(path.join(dir, record.binding_id + '.json'), 'utf8'), bytes);
+    });
+  }
+
+  // With the old citation explicitly restricted, its history cannot establish staleness.
+  const replacement = 'Handbook edition 2';
+  const revision = standaloneSource(2);
+  const restricted = documents('en', {
+    ...sourceCard(replacement), hash: revision.hash,
+    summary: revision.summary.replace('SYN-001 revision 2 section 1', replacement) + '\nSource: ' + fields[1] + ' (redacted)'
+  });
+  await writeFile(path.join(root, source), restricted.research);
+  await writeFile(path.join(root, 'openspec/changes', change, 'proposal.md'), restricted.proposal);
+  const withheld = (await status(root)).find(row => row.binding_id === record.binding_id);
+  assert.equal(withheld.status, 'unknown');
+  assert.equal(withheld.provenance, 'redacted');
+
+  await t.test('withdrawing the historical citation still takes precedence after rejection', async () => {
+    await writeFile(path.join(root, source), restricted.research.replace('| Planning status | accepted |', '| Planning status | rejected |'));
+    const snapshot = await treeSnapshot(root);
+    const result = await command(root, ['status', '--change', change], { logLevel: 'DEBUG' });
+    assert.equal(result.code, 0);
+    const row = JSON.parse(result.stdout).bindings.find(item => item.binding_id === record.binding_id);
+    assert.equal(row.status, 'unknown');
+    assert.equal(row.provenance, 'redacted');
+    assert.deepEqual(row.reasons, ['source_revision_unavailable']);
+    assert.match(result.stderr, /\[FIX:223\] hypothesis\.status/);
+    assertPrivate(result.stdout + result.stderr, fields[1]);
+    assertPrivate(result.stdout + result.stderr, 'SYN-001');
+    assert.deepEqual(await treeSnapshot(root), snapshot);
+  });
 });
