@@ -66,7 +66,11 @@ async function snapshot(root, prefix = '') {
   }
   return output;
 }
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 describe('SDD planning depth and gate separation', () => {
   it('pins distinct profile IDs and unchanged public modes', () => {

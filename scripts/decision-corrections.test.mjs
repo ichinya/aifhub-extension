@@ -488,6 +488,20 @@ function baseCaseInput(overrides = {}) {
 
 const STORE_OPTIONS = () => ({ enabled: true });
 
+async function fixtureStoreOptions(root) {
+  const options = { ...STORE_OPTIONS(), rootDir: root };
+  const verdict = await verifyObservationIgnored(root, 'docs/spec.md');
+  // Only a confirmed non-Git result applies to every path under this fixture root.
+  if (!verdict.ok || verdict.gitWorktree !== false || verdict.reason !== 'not-git') return options;
+  return {
+    ...options,
+    async gitGuard(guardRoot) {
+      assert.equal(guardRoot, root);
+      return verdict;
+    },
+  };
+}
+
 async function saveCase(root, input, options = {}) {
   const preview = await decisionCorrectionsCommand('preview', input, { rootDir: root, ...STORE_OPTIONS(), ...options });
   if (preview.idempotent) return { preview, saved: preview };
@@ -787,6 +801,7 @@ describe('decision-corrections lifecycle, ambiguity, and re-confirmation', () =>
   it('supports confirm, reject and supersede on every status with idempotent repeats', async () => {
     const root = await makeTemp('aif-dc-lifecycle-');
     await seedStoreProject(root);
+    const options = await fixtureStoreOptions(root);
     // Independent enumeration: every (source status x action) cell starts
     // from a freshly seeded case driven to the source status, so the
     // transition matrix is proven cell by cell, not through drifted state.
@@ -798,16 +813,16 @@ describe('decision-corrections lifecycle, ambiguity, and re-confirmation', () =>
         case_id: caseId,
         identity: { ...baseCaseInput().identity, subject_revision: `rev-mx-${revision += 1}` },
       });
-      await saveCase(root, input);
+      await saveCase(root, input, options);
       if (target === 'draft') return input;
       const body = { case_id: caseId, scope: 'work' };
       if (target !== 'confirmed') body.reason = `mx seed ${target}`;
       if (target === 'confirmed') {
-        const preview = await decisionCorrectionsCommand('preview', input, { rootDir: root, ...STORE_OPTIONS() });
+        const preview = await decisionCorrectionsCommand('preview', input, options);
         body.expected_label = input.expected_label;
         body.payload_digest = preview.payload_digest;
       }
-      const seeded = await decisionCorrectionsCommand(actionForStatus[target], body, { rootDir: root, ...STORE_OPTIONS() });
+      const seeded = await decisionCorrectionsCommand(actionForStatus[target], body, options);
       assert.equal(seeded.case.status, target, `${caseId}: seed status ${target}`);
       return input;
     };
@@ -821,17 +836,17 @@ describe('decision-corrections lifecycle, ambiguity, and re-confirmation', () =>
           if (action === 'confirm') {
             // A confirm always binds the expected label to the CURRENT
             // fixture digest: read it from the live record via preview.
-            const preview = await decisionCorrectionsCommand('preview', input, { rootDir: root, ...STORE_OPTIONS() });
+            const preview = await decisionCorrectionsCommand('preview', input, options);
             body.expected_label = input.expected_label;
             body.payload_digest = preview.payload_digest;
           }
-          const result = await decisionCorrectionsCommand(action, body, { rootDir: root, ...STORE_OPTIONS() });
+          const result = await decisionCorrectionsCommand(action, body, options);
           assert.equal(result.case.status, expectedForAction[action], `${action} is defined on source status ${sourceStatus} (repeat ${repeat})`);
         }
       }
     }
-    await saveCase(root, baseCaseInput({ case_id: 'dev-supersede-1', identity: { ...baseCaseInput().identity, subject_revision: 'rev-supersede' }, ambiguity: 'ambiguous' }));
-    const superseded = await decisionCorrectionsCommand('supersede', { case_id: 'dev-supersede-1', scope: 'work' }, { rootDir: root, ...STORE_OPTIONS() });
+    await saveCase(root, baseCaseInput({ case_id: 'dev-supersede-1', identity: { ...baseCaseInput().identity, subject_revision: 'rev-supersede' }, ambiguity: 'ambiguous' }), options);
+    const superseded = await decisionCorrectionsCommand('supersede', { case_id: 'dev-supersede-1', scope: 'work' }, options);
     assert.equal(superseded.case.status, 'superseded');
   });
 });
@@ -973,7 +988,7 @@ describe('decision-corrections evolution link', () => {
     await seedStoreProject(root);
     const proposed = await seedTransaction(root, 'tx-rolled');
     const input = baseCaseInput({ case_id: 'dev-tx-rolled', evolution: { transaction_id: 'tx-rolled', proposal_digest: proposed.proposal_digest } });
-    await saveCase(root, input);
+    await saveCase(root, input, await fixtureStoreOptions(root));
     await evolutionCommand('rollback', { transaction_id: 'tx-rolled', proposal_digest: proposed.proposal_digest }, { rootDir: root });
     const shown = await decisionCorrectionsCommand('show', { case_id: input.case_id, scope: input.scope }, { rootDir: root, ...STORE_OPTIONS() });
     assert.equal(shown.evolution.linked, true);

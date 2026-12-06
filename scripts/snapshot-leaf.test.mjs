@@ -39,6 +39,44 @@ test('ignored in-scope leaf drift remains visible and protected git scope remain
   await assert.rejects(api.worktree(store, ['.git/HEAD']), { code: 'protected-scope' });
 });
 
+test('authoritative read compares all bits of a signed file ID and rejects a missing ID', async t => {
+  const { root } = await fakeRepository(t);
+  const store = await storeFor(root);
+  const filename = path.join(root, 'data/a.txt');
+  let handleInode = -9223372036853174289n;
+  let pathInode = handleInode;
+  const originalLstat = fs.lstat;
+  const originalOpen = fs.open;
+  fs.lstat = async (name, options) => {
+    const info = await originalLstat(name, options);
+    if (name === filename && options?.bigint) info.ino = pathInode;
+    return info;
+  };
+  fs.open = async (...args) => {
+    const handle = await originalOpen(...args);
+    const stat = handle.stat.bind(handle);
+    handle.stat = async options => {
+      const info = await stat(options);
+      if (options?.bigint) info.ino = handleInode;
+      return info;
+    };
+    return handle;
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await store.readLeaf('data/a.txt')).data.toString(), 'initial\n');
+    pathInode += 1n;
+    await assert.rejects(store.readLeaf('data/a.txt'), { code: 'file-changed' });
+    handleInode = 0n;
+    pathInode = 0n;
+    await assert.rejects(store.readLeaf('data/a.txt'), { code: 'unsupported-file-identity' });
+  } finally {
+    fs.open = originalOpen;
+    fs.lstat = originalLstat;
+    syncBuiltinESMExports();
+  }
+});
+
 for (const variant of ['same-length', 'growth', 'shrink', 'mode', 'mode-fstat', 'ancestor-identity', 'pathname', 'directory', 'hardlink', 'symlink', 'unknown-identity', 'read-error'])
 test(`authoritative read rejects ${variant} at a deterministic boundary and closes fd`, async t => {
   if (variant === 'mode' && process.platform === 'win32') return t.skip('POSIX executable mode unavailable on Windows');

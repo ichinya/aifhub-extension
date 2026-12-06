@@ -3,13 +3,37 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { BENCHMARK_MODES, defaultTrace, main, normalizeTrace, runBenchmark } from './context-dedup-benchmark.mjs';
+import { observeTreeFault, withTreeDeadline } from './fixtures/process-tree-test-deadline.mjs';
+
+const treeCase = 'kills the external process tree after timeout';
+for (const stage of ['result', 'cleanup']) {
+  it('benchmark fails within its ' + stage + ' deadline', () => observeTreeFault(import.meta.url, treeCase, stage, 30_000));
+}
+
+const lateExitCase = 'observer rejects a worker that exits after cleanup';
+it(lateExitCase, async t => {
+  const exitBudget = 2_500;
+  if (process.env.AIF_TREE_CASE === lateExitCase) {
+    // Keep this worker alive after the test has finished and recorded cleanup.
+    t.after(() => { setTimeout(() => {}, exitBudget + 250); });
+    return withTreeDeadline(lateExitCase, 30_000, 'aif-tree-late-exit-', async run => {
+      run.ready([]);
+    });
+  }
+
+  await assert.rejects(observeTreeFault(import.meta.url, lateExitCase, 'cleanup', exitBudget), {
+    code: 'ERR_ASSERTION',
+    message: /^observer rejects a worker that exits after cleanup: worker exit not confirmed within 2500ms\b/
+  });
+});
 
 function collect() {
   const chunks = [];
@@ -265,56 +289,89 @@ describe('context dedup benchmark', () => {
     }
   });
 
-  it('kills the external process tree after timeout', async () => {
-    const fixture = await mkdtemp(path.join(os.tmpdir(), 'aifhub-benchmark-tree-'));
-    const marker = path.join(fixture, 'descendant-survived.txt');
+  it(treeCase, t => withTreeDeadline(treeCase, 30_000, 'aifhub-benchmark-tree-', async run => {
+    const { directory: fixture, server, signal } = run;
     const worker = path.join(fixture, 'worker.mjs');
     const adapter = path.join(fixture, 'adapter.mjs');
-    await writeFile(
-      worker,
-      [
-        "import { writeFile } from 'node:fs/promises';",
-        'const parentPid = Number(process.argv[2]);',
-        'setInterval(async () => {',
-        '  try {',
-        '    process.kill(parentPid, 0);',
-        '  } catch {',
-        `    await writeFile(${JSON.stringify(marker)}, 'survived');`,
-        '    process.exit(0);',
-        '  }',
-        '}, 25);'
-      ].join('\n'),
-      'utf8'
-    );
-    await writeFile(
-      adapter,
-      [
-        "import { spawn } from 'node:child_process';",
-        `spawn(process.execPath, [${JSON.stringify(worker)}, String(process.pid)], { stdio: 'ignore', windowsHide: true });`,
-        'setInterval(() => {}, 1000);'
-      ].join('\n'),
-      'utf8'
-    );
+    const parentFile = path.join(fixture, 'adapter.pid');
+    const readTimeoutMs = 60_000;
+    let expireRead, benchmark, socket;
+    const nativeTimeout = globalThis.setTimeout;
+    // Exercise the real timeout handler after both processes have reported
+    // readiness. Keep all other timers, including the cleanup deadline, real.
+    t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+      const timer = nativeTimeout(fn, ms, ...args);
+      if (ms === readTimeoutMs) expireRead = () => {
+        expireRead = undefined;
+        clearTimeout(timer);
+        fn(...args);
+      };
+      return timer;
+    });
     const trace = {
       name: 'process-tree-timeout',
       files: [{ path: 'one.txt', revisions: ['one'] }],
       reads: [{ path: 'one.txt', revision: 0 }]
     };
 
-    try {
-      const result = await runBenchmark({
-        mode: 'external',
-        trace,
-        externalCommand: [process.execPath, adapter],
-        externalTimeoutMs: 50
-      });
-      assert.equal(result.steps[0].decision, 'external-timeout');
-      await delay(800);
-      await assert.rejects(readFile(marker), /ENOENT/);
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening', { signal });
+    await writeFile(worker, [
+      "import { connect } from 'node:net';",
+      "import { createInterface } from 'node:readline';",
+      'const socket = connect(Number(process.argv[2]), "127.0.0.1");',
+      'createInterface({ input: socket }).on("line", challenge => {',
+      '  socket.write(JSON.stringify([challenge, process.pid, process.ppid]) + "\\n");',
+      '});',
+      'socket.on("error", () => process.exit(1));',
+      'socket.on("close", () => process.exit(0));'
+    ].join('\n'));
+    await writeFile(adapter, [
+      "import { spawn } from 'node:child_process';",
+      "import { writeFileSync } from 'node:fs';",
+      'writeFileSync(' + JSON.stringify(parentFile) + ', String(process.pid));',
+      'const child = spawn(process.execPath, [' + JSON.stringify(worker) + ', "' + server.address().port + '"],',
+      '  { stdio: "ignore", windowsHide: true });',
+      'child.on("exit", () => process.exit(0));'
+    ].join('\n'));
+    signal.throwIfAborted();
+    const connected = once(server, 'connection', { signal });
+    benchmark = run.track(runBenchmark({
+      workspace: fixture,
+      mode: 'external',
+      trace,
+      externalCommand: [process.execPath, adapter],
+      externalTimeoutMs: readTimeoutMs
+    }), () => expireRead?.());
+    [socket] = await Promise.race([connected, benchmark.then(() => { throw new Error('Benchmark ended before worker readiness'); })]);
+    const replies = createInterface({ input: socket, signal })[Symbol.asyncIterator]();
+    async function probe(challenge) {
+      signal.throwIfAborted();
+      if (socket.destroyed) return null;
+      socket.write(challenge + '\n', () => {});
+      try {
+        const { done, value } = await replies.next();
+        signal.throwIfAborted();
+        if (done) return null;
+        const [echo, pid, ppid] = JSON.parse(value);
+        assert.equal(echo, challenge);
+        return { pid, ppid };
+      } catch (error) {
+        if (error.code === 'ECONNRESET' || error.code === 'EPIPE') return null;
+        throw error;
+      }
     }
-  });
+    const ready = await probe('before-timeout');
+    assert.ok(ready && Number.isSafeInteger(ready.pid) && ready.pid > 0);
+    assert.equal(ready.ppid, Number(await readFile(parentFile, 'utf8')));
+    process.kill(ready.pid, 0);
+    assert.equal(typeof expireRead, 'function');
+    run.ready([ready.ppid, ready.pid]);
+    expireRead();
+    const result = await run.result();
+    assert.equal(result.steps[0].decision, 'external-timeout');
+    assert.equal(await probe('after-return'), null, 'descendant still responds after benchmark timeout cleanup');
+  }));
 
   it('fails open when external output exceeds the cap', async () => {
     const fixture = await mkdtemp(path.join(os.tmpdir(), 'aifhub-benchmark-output-'));

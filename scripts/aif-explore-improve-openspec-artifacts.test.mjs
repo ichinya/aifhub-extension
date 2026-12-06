@@ -87,6 +87,18 @@ function extractSection(markdown, heading) {
 }
 
 describe('aif-explore and aif-improve OpenSpec-native contracts', () => {
+  it('reads hypothesis freshness in improve preview and binds only after an explicit research rebase', async () => {
+    const improve = await readRepoFile('injections/core/aif-improve-plan-folder.md');
+    const section = extractSection(improve, 'Optional hypothesis binding');
+    assertIncludes(extractSection(improve, 'OpenSpec-native mode'), '#### Optional hypothesis binding', 'OpenSpec improve');
+    assertOrder(section, ['read-only', 'ai-factory aifhub-plan-context hypothesis status --change <change-id> --json',
+      'explicit research rebase', 'ai-factory aifhub-plan-context hypothesis bind --change <change-id> --hypothesis <HYP-id> --revision <revision> --json'], 'improve ownership');
+    for (const token of ['current', 'stale', 'unknown', 'Plan resolver: invalid_arguments', 'hypothesis binding unavailable']) {
+      assertIncludes(section, token, 'freshness and compatibility');
+    }
+    assertNotIncludes(extractSection(improve, 'Legacy AI Factory-only mode'), 'hypothesis status', 'legacy improve');
+  });
+
   it('defines mode-gated OpenSpec-native and legacy sections in both injections', async () => {
     for (const [relativePath, legacyHeading] of [
       ['injections/core/aif-explore-plan-folder.md', 'Legacy AI Factory-only mode'],

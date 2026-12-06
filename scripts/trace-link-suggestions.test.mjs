@@ -64,7 +64,7 @@ const CONFIG_ON = 'aifhub:\n  traceLinkSuggestions:\n    enabled: true\n';
 const roots = [];
 
 afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
 async function makeTemp(prefix) {
