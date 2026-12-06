@@ -657,11 +657,16 @@ async function isLocalFilename(root, reference) {
     || part === '..' || part.toLowerCase() === '.git')) return false;
   const relative = parts.filter(part => part !== '.').join('/');
   if (!relative) return false;
-  // Only inspect the exact public name under the project root; never read its contents.
-  try { return (await safeProviderPath(root, relative)).exists; }
-  catch (error) {
-    // A long stretch of prose may be a candidate filename until the filesystem rules it out.
-    if (error.cause?.code === 'ENAMETOOLONG') return false;
+  // Check existence relative to a confined parent. POSIX may reject a span
+  // of prose as too long for a directory entry; it cannot then be a filename.
+  const parent = path.posix.dirname(relative);
+  try {
+    const dir = parent === '.' ? { exists: true, path: root } : await safeProviderPath(root, parent);
+    if (!dir.exists) return false;
+    await lstat(path.join(dir.path, path.posix.basename(relative)));
+    return (await safeProviderPath(root, relative)).exists;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENAMETOOLONG') return false;
     refuse('source_revision_unavailable');
   }
 }
