@@ -80,7 +80,8 @@ export async function storeFor(rootDir = process.cwd()) {
       requireValue(before.isFile() && before.nlink === 1n && before.size <= BigInt(LIMIT), 'unsupported-file');
       const matches = info => info.isFile() && !info.isSymbolicLink() && info.nlink === 1n
         && info.dev === before.dev && info.ino === before.ino;
-      requireValue(typeof before.dev === 'bigint' && typeof before.ino === 'bigint' && before.ino > 0n, 'unsupported-file-identity');
+      // Node can expose an NTFS file ID with its high bit set as a negative bigint.
+      requireValue(typeof before.dev === 'bigint' && typeof before.ino === 'bigint' && before.ino !== 0n, 'unsupported-file-identity');
       const opened = await lstat(filename, { bigint: true }).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
       requireValue(opened && matches(opened), 'file-changed', true);
       const buffer = Buffer.alloc(Number(before.size) + 1);
