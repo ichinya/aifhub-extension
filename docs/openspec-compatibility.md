@@ -28,22 +28,17 @@ AI Factory-only workflows follow AI Factory's runtime support. OpenSpec validati
 
 ## Local 2.x Range Adaptation
 
-The supported range is widened locally to `2.2.0` for the consumer tree that
-vendors this extension. The upper bound is measured, not reviewed: OpenSpec
-`2.0.0` through `2.1.1` answer `validate`, `status` and `archive` with the JSON
-shapes and the flags this adapter parses, so the commands keep working, while
-the reviewed baseline stays `1.17.0` and no 2.x behaviour has been audited.
-Releases from `2.2.0` upward are refused until that review exists. This is a
-local delta to a vendored tree: `ai-factory extension update` replaces the
-tree wholesale and reverts it.
+The adapter accepts stable versions below 2.2.0. On Windows with Node 24.13.0 we ran the exact npm releases 2.0.0, 2.1.0 and 2.1.1 against separate disposable copies of the fixture change. Strict validation returned a valid item and JSON status identified the change. Archive with `--yes --no-color` moved the active change into the dated archive and applied its added requirement to the canonical spec while preserving the original requirement. The canonical spec contained a Purpose and a valid existing scenario. With a missing Purpose, 2.0.0 refused archive before writing the delta.
+
+The reviewed baseline is 1.17.0. `versionOutdated` reports whether a compatible CLI is older than that baseline. A newer measured release reports `false` too.
 
 ## OpenSpec 1.17.0 Reviewed Baseline
 
 AIFHub metadata records OpenSpec `1.17.0` as the latest reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.2.0` and the runner Node floor `>=20.19.0`. The cumulative review covers 1.16.0, 1.16.1 and 1.17.0 (compare `v1.15.0...v1.17.0`: 32 commits, 280 files); 1.16.0 and 1.16.1 are cumulative source custody checkpoints whose replay fixtures target 1.17.0 (the full live replay run stays NOTRUN until the orchestrator receipt), so the exact npm executable matrix binds 1.17.0 only.
 
-Since OpenSpec 1.16.0 the npm delivery channel requires Node `>=22.12.0` while the runner remains an `.mjs` process on Node `>=20.19.0`; on Node 20-21 hosts the compatible choices are the standalone binary channel (its own custody chain, outside the npm matrix) or staying on the compatible npm `1.15.x` line. Detection reports the npm engines as diagnostics-only `packageRequiresNode`/`packageNodeSupported` derived from the CLI version, without changing `errors[]`, `reason`, capabilities or `versionOutdated`. The marker fields are deliberately not mirrored into advisory warnings or readiness checks — read them directly from the detection result or the mode-status summary; see [the freshness guidance](#version-freshness-in-aif-analyze).
+The npm delivery channel requires Node `>=22.12.0` for OpenSpec 1.16.0 through 2.0.0 and `>=22.20.0` for 2.1.x while the runner remains an `.mjs` process on Node `>=20.19.0`; on Node 20-21 hosts the compatible choices are the standalone binary channel (its own custody chain, outside the npm matrix) or staying on the compatible npm `1.15.x` line. Detection reports the npm engines as diagnostics-only `packageRequiresNode`/`packageNodeSupported` derived from the CLI version, without changing `errors[]`, `reason`, capabilities or `versionOutdated`. The marker fields are deliberately not mirrored into advisory warnings or readiness checks — read them directly from the detection result or the mode-status summary; see [the freshness guidance](#version-freshness-in-aif-analyze).
 
-New strict surface in 1.16.x: missing WHEN/GIVEN or THEN scenario steps became per-side WARNINGs under `--strict` (1.16.0), a real requirement under an unrecognized `*Requirements`-style delta section became ERROR so non-strict validate fails and archive refuses while prose-only unknown sections keep the 1.14.2 not-carried WARNING with a succeeding archive (1.16.1), an unreadable `openspec/config.yaml` fails validate closed while other commands warn-and-carry-on (1.16.0), and closed section headings, unspaced requirement headers and inline fences gained parser fixes. See [strict checks guidance](openspec-validation.md#strict-checks-in-openspec-116x) and the [1.17.0 audit](openspec-1.17.0-audit.md). The OpenSpec 2.0 notice that command files `/opsx:*` go away while skills stay is recorded docs-only; the supported-range decision for 2.0.0 remains a future issue.
+New strict surface in 1.16.x: missing WHEN/GIVEN or THEN scenario steps became per-side WARNINGs under `--strict` (1.16.0), a real requirement under an unrecognized `*Requirements`-style delta section became ERROR so non-strict validate fails and archive refuses while prose-only unknown sections keep the 1.14.2 not-carried WARNING with a succeeding archive (1.16.1), an unreadable `openspec/config.yaml` fails validate closed while other commands warn-and-carry-on (1.16.0), and closed section headings, unspaced requirement headers and inline fences gained parser fixes. See [strict checks guidance](openspec-validation.md#strict-checks-in-openspec-116x) and the [1.17.0 audit](openspec-1.17.0-audit.md). The OpenSpec 2.0 notice that command files `/opsx:*` go away while skills stay is recorded docs-only; the measured 2.x adapter coverage is documented above.
 
 ### Exact 1.17.0 Custody and Evidence Boundary
 
@@ -770,7 +765,7 @@ The current runner also reports operational detail fields:
 openspec:
   nodeVersion: string
   nodeSupported: boolean
-  packageRequiresNode: ">=22.12.0" | null
+  packageRequiresNode: ">=22.12.0" | ">=22.20.0" | null
   packageNodeSupported: boolean | null
   versionSupported: boolean
   command: string
@@ -789,7 +784,7 @@ Commands should treat the stable minimum as the contract and the operational det
 
 The recommendation follows the selected user-owned source: update the project dependency for `project-local`, the existing PATH/global installation for `path`, or the caller-owned executable for `explicit`. Do not guess a package manager, and do not install, update, replace, or re-resolve OpenSpec automatically. A supported version equal to or newer than `latestReviewedVersion` does not receive an update or downgrade recommendation.
 
-Since OpenSpec `1.16.0`, the npm delivery channel requires Node `>=22.12.0`. Detection reports this as diagnostics-only `packageRequiresNode` and `packageNodeSupported`, derived from the CLI version rather than from the installed package manifest; the delivery channel itself is not detected (`commandSource` identifies the selected CLI source, not the delivery channel), and the standalone binary does not consume npm engines. When `packageNodeSupported` is `false` on a Node 20-21 host, never recommend a plain npm update to the latest reviewed version there: the bounded recommendations are Node `>=22.12.0` for the npm channel, the standalone binary channel (its own custody chain, outside the npm matrix), or staying on the compatible npm `1.15.x` line. The runner floor stays Node `>=20.19.0` because the runner is an `.mjs` process. The same runtime constraint applies when the marker fields are `null` (an installed CLI `<=1.15.x` never sets them): the npm-channel floor of the TARGET `1.16.0+` release still applies on Node 20-21 hosts, so scope an update recommendation to the bounded choices above instead of a plain npm update.
+For npm the minimum Node version is `22.12.0` for OpenSpec 1.16.0 through 2.0.0 and `22.20.0` for 2.1.x. Detection reports this as diagnostics-only `packageRequiresNode` and `packageNodeSupported`, derived from the CLI version rather than from the installed package manifest; the delivery channel itself is not detected (`commandSource` identifies the selected CLI source, not the delivery channel), and the standalone binary does not consume npm engines. When `packageNodeSupported` is `false` on a Node 20-21 host, never recommend a plain npm update to the latest reviewed version there: the bounded recommendations are Node `>=22.12.0` for the npm channel, the standalone binary channel (its own custody chain, outside the npm matrix), or staying on the compatible npm `1.15.x` line. The runner floor stays Node `>=20.19.0` because the runner is an `.mjs` process. The same runtime constraint applies when the marker fields are `null` (an installed CLI `<=1.15.x` never sets them): the npm-channel floor of the TARGET `1.16.0+` release still applies on Node 20-21 hosts, so scope an update recommendation to the bounded choices above instead of a plain npm update.
 
 ## Degraded Mode
 

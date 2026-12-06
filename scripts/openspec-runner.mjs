@@ -673,7 +673,7 @@ function createDetectionResult(overrides = {}) {
   // npm-channel engines marker (1.16.0+): diagnostics-only, additive, and derived
   // from the reported CLI version rather than the installed package manifest.
   const packageNodeMarkerApplies = versionSupported && satisfiesGte(version, OPENSPEC_PACKAGE_NODE_SINCE);
-  const packageFloorSemver = OPENSPEC_PACKAGE_NODE_FLOOR.replace(/^>=/, '');
+  const packageFloor = satisfiesGte(version, '2.1.0') ? '>=22.20.0' : OPENSPEC_PACKAGE_NODE_FLOOR;
 
   return {
     available: overrides.available ?? false,
@@ -687,8 +687,8 @@ function createDetectionResult(overrides = {}) {
     requiresNode: OPENSPEC_NODE_RANGE,
     nodeVersion,
     nodeSupported,
-    packageRequiresNode: packageNodeMarkerApplies ? OPENSPEC_PACKAGE_NODE_FLOOR : null,
-    packageNodeSupported: packageNodeMarkerApplies ? satisfiesGte(nodeVersion, packageFloorSemver) : null,
+    packageRequiresNode: packageNodeMarkerApplies ? packageFloor : null,
+    packageNodeSupported: packageNodeMarkerApplies ? satisfiesGte(nodeVersion, packageFloor.slice(2)) : null,
     command: overrides.command ?? 'openspec',
     commandSource: overrides.commandSource ?? 'path',
     reason: overrides.reason ?? null,

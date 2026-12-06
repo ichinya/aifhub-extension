@@ -62,7 +62,10 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
       ['1.15.1', '22.12.0', null, null],
       ['1.3.0', '22.12.0', null, null],
       ['2.0.0', '22.12.0', '>=22.12.0', true],
-      ['2.1.1', '22.12.0', '>=22.12.0', true],
+      ['2.1.0', '22.19.0', '>=22.20.0', false],
+      ['2.1.0', '22.20.0', '>=22.20.0', true],
+      ['2.1.1', '22.12.0', '>=22.20.0', false],
+      ['2.1.1', '22.20.0', '>=22.20.0', true],
       ['1.17.1-beta.1', '22.12.0', null, null]
     ]) {
       const result = await detectOpenSpec({ nodeVersion, executor: async () => ({ exitCode: 0, stdout: version, stderr: '' }) });
@@ -184,7 +187,7 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
     const skillVersion = await readAnalyzeSkillVersion();
     assert.ok(skillVersion.ok, skillVersion.error?.message);
     assert.ok(compareStableAiFactoryVersions(skillVersion.version, '0.22.0') >= 0, 'aif-analyze requires a stable version at or above 0.22.0');
-    assert.ok(skill.includes('When `packageNodeSupported` is `false` (npm channel requires Node `>=22.12.0` from package `1.16.0` onward)'), 'npm-engine advisory bullet');
+    assert.ok(skill.includes('use the selected release’s `packageRequiresNode`'), 'npm-engine advisory bullet');
   });
 });
 
