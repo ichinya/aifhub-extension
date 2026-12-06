@@ -11,7 +11,21 @@ import { getModeStatus, doctorAifMode, renderConfigForMode, syncArtifacts, syncO
 import { buildOpenSpecDoneReadiness } from './openspec-done-readiness.mjs';
 
 const roots = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  const debug = process.env.LOG_LEVEL === 'debug';
+  for (const root of roots.splice(0)) {
+    const fixture = path.basename(root);
+    if (debug) console.error('[FIX:223] Removing tool-config fixture', fixture);
+    try {
+      // On Windows an entry can appear between directory enumeration and rmdir.
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      if (debug) console.error('[FIX:223] Tool-config cleanup failed', fixture, error.code);
+      throw error;
+    }
+    if (debug) console.error('[FIX:223] Removed tool-config fixture', fixture);
+  }
+});
 const fakeHlv = fileURLToPath(new URL('../test/fixtures/validation-providers/fake-hlv.mjs', import.meta.url));
 async function rootWithConfig(config) {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-tools-'));

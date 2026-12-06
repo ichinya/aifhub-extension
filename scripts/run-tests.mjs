@@ -27,5 +27,21 @@ for (const name of names.filter(name => serial.includes(name)))
   status |= spawnSync(process.execPath, ['--test', path.join(directory, name).replaceAll(path.sep, '/')], { stdio: 'inherit', windowsHide: true }).status ?? 1;
 const files = names.filter(name => !serial.includes(name))
   .map(name => path.join(directory, name).replaceAll(path.sep, '/'));
-status |= spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', windowsHide: true }).status ?? 1;
+// These suites start their own Git and Node processes. Using every CPU for
+// simultaneous files on Windows can exhaust individual subprocess deadlines.
+const capWindowsWave = process.platform === 'win32' && (os.availableParallelism?.() ?? os.cpus().length) > 5;
+const concurrency = '--test-concurrency=4';
+const testArgs = ['--test'];
+let batchSize = files.length;
+if (capWindowsWave) {
+  if (spawnSync(process.execPath, [concurrency, '--version'], { windowsHide: true }).status === 0) {
+    testArgs.push(concurrency);
+  } else {
+    // Older Node 18 builds can enforce the same ceiling through file batches.
+    batchSize = 4;
+  }
+}
+for (let start = 0; start < files.length; start += batchSize) {
+  status |= spawnSync(process.execPath, [...testArgs, ...files.slice(start, start + batchSize)], { stdio: 'inherit', windowsHide: true }).status ?? 1;
+}
 process.exitCode = status;
