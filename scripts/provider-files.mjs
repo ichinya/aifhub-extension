@@ -19,7 +19,7 @@ export async function safeProviderPath(rootDir, relative) {
     let stat;
     try { stat = await lstat(current); } catch (error) {
       if (error.code === 'ENOENT') return { path: path.join(root, ...parts), exists: false };
-      throw new Error('path_unreadable');
+      throw new Error('path_unreadable', { cause: error });
     }
     if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink !== 1)
       || (!stat.isFile() && !stat.isDirectory())

@@ -5,11 +5,10 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { normalizeChangeId } from './active-change-resolver.mjs';
-import { parseSimpleYaml } from './aif-artifact-sync.mjs';
+import { hypothesisStoragePaths, overlaps } from './hypothesis-storage-paths.mjs';
 import { parseStrictJson } from './json-strict.mjs';
 import { createMarkdownCodeMask, findExactMarkdownH2Sections } from './markdown-structural-markers.mjs';
 import { digest, readProviderFile, safeProviderPath } from './provider-files.mjs';
-import { parseToolConfig } from './tool-config.mjs';
 import { runGuardGit } from './git-guard-command.mjs';
 import { ACTIVE_SUMMARY_END, ACTIVE_SUMMARY_START, digestUltraResearchActiveSummary, resolveUltraResearchSource } from './ultra-research-resolver.mjs';
 
@@ -188,7 +187,7 @@ function requireAvailableCriterion(criterion) {
 
 function summaryFieldValues(block) {
   const parts = [];
-  let key = null, start = 0;
+  let key = null, start = 0, fieldStart = 0;
   for (const label of block.matchAll(summaryLabel)) {
     const next = summaryFields.get(normalizedLabel(label[2] ?? label[3]));
     if (label[1].startsWith(':') || /^[ \t]+[-—][ \t]+$/u.test(label[1])) {
@@ -196,12 +195,13 @@ function summaryFieldValues(block) {
     }
     if (label[3] && key === 'commentary') continue;
     // A comma introducing the next named field is a separator, not part of the value.
-    const end = label[1].startsWith(',') ? label.index : label.index + label[1].length;
-    parts.push({ key, text: block.slice(start, end) });
+    const end = /^[,\n]/u.test(label[1]) ? label.index : label.index + label[1].length;
+    parts.push({ key, text: block.slice(start, end), original: block.slice(fieldStart, end) });
+    fieldStart = end;
     key = next;
     start = label.index + label[0].length;
   }
-  parts.push({ key, text: block.slice(start) });
+  parts.push({ key, text: block.slice(start), original: block.slice(fieldStart) });
   return parts;
 }
 
@@ -293,7 +293,7 @@ function firstFieldStatement(text) {
 
 function hasAcceptedAction(text) {
   const statement = firstFieldStatement(text).replace(/^(\x60|\*\*|__|\*|_)(.+)\1$/u, '$2').trim();
-  const absent = /^(?:none|no (?:accepted )?action|unknown|unavailable|not (?:accepted|specified|designed)|tbd|n\/a|[-–—]|нет|отсутствует|неизвестно|не (?:принято|указано|определено))$/iu;
+  const absent = /^(?:none|no (?:accepted )?action|unknown|unavailable|not (?:accepted|approved|authorized|authorised|specified|designed)|rejected|declined|denied|tbd|n\/a|[-–—]|нет|отсутствует|неизвестно|не (?:принято|одобрено|согласовано|разрешено|указано|определено))$/iu;
   return Boolean(statement) && !statement.startsWith(';') && !absent.test(statement);
 }
 
@@ -659,7 +659,11 @@ async function isLocalFilename(root, reference) {
   if (!relative) return false;
   // Only inspect the exact public name under the project root; never read its contents.
   try { return (await safeProviderPath(root, relative)).exists; }
-  catch { refuse('source_revision_unavailable'); }
+  catch (error) {
+    // A long stretch of prose may be a candidate filename until the filesystem rules it out.
+    if (error.cause?.code === 'ENAMETOOLONG') return false;
+    refuse('source_revision_unavailable');
+  }
 }
 
 async function permittedSource(root, value, summary) {
@@ -668,7 +672,9 @@ async function permittedSource(root, value, summary) {
   const hidden = redaction.test(value);
   if (!hidden && (/\b(?:unknown|tbd|n\/a|not specified|unavailable)\b|неизвест|не указан/iu.test(value)
     || (summary !== undefined && await summaryRestrictsSource([summary], citation)))) refuse('source_revision_unavailable');
-  const citations = summary === undefined ? [] : (await summaryCitations(summary, citation.locator, hidden ? undefined : root))
+  const agreementText = summary === undefined ? '' : summaryFieldValues(summary)
+    .map(field => field.key === 'commentary' ? '\n' : field.original).join('');
+  const citations = summary === undefined ? [] : (await summaryCitations(agreementText, citation.locator, hidden ? undefined : root))
     .filter(item => item.locator === citation.locator);
   const filenames = new Set();
   if (!hidden) {
@@ -691,23 +697,13 @@ async function permittedSource(root, value, summary) {
   return { ref: value, sha256: digest(value), provenance: 'available' };
 }
 
-function overlaps(a, b) {
-  const normalize = value => path.posix.normalize(value.replaceAll('\\', '/')).replace(/\/+$/, '').toLowerCase();
-  const x = normalize(a), y = normalize(b);
-  return x === y || x.startsWith(y + '/') || y.startsWith(x + '/');
-}
-
 async function changeInputs(root, id) {
-  const config = await readText(root, '.ai-factory/config.yaml', 'openspec_mode_required');
-  if (parseToolConfig(config).mode !== 'openspec') refuse('openspec_mode_required');
-  const paths = parseSimpleYaml(config).paths ?? {};
-  const state = paths.state ?? '.ai-factory/state', researchPath = paths.research ?? '.ai-factory/RESEARCH.md';
+  let inputs;
+  try { inputs = await hypothesisStoragePaths(root, id); }
+  catch { refuse('unsafe_state_path'); }
+  if (!inputs) refuse('openspec_mode_required');
   const proposal = await readText(root, 'openspec/changes/' + id + '/proposal.md', 'change_not_found');
-  try { await safeProviderPath(root, state); } catch { refuse('unsafe_state_path'); }
-  if (['.git', 'openspec', '.ai-factory/config.yaml', paths.qa ?? '.ai-factory/qa', paths.rules ?? '.ai-factory/rules',
-    '.ai-factory/plans', '.ai-factory/specs', '.ai-factory/qa', paths.plans, paths.specs, paths.generated_rules, researchPath]
-    .some(dir => dir && overlaps(dir, state))) refuse('unsafe_state_path');
-  return { proposal, researchPath, state, dir: state + '/' + id + '/hypothesis-links' };
+  return { ...inputs, proposal };
 }
 
 async function selectedResearch(root, inputs, snap) {
@@ -723,8 +719,16 @@ async function selectedResearch(root, inputs, snap) {
   return live;
 }
 
+// The upstream summary digest deliberately omits standalone Source: lines.
+function sourceLinesDigest(summary) {
+  const sources = summary.split('\n').filter(line => /^\s*Source:\s/u.test(line)).map(line => line.trimEnd());
+  return sources.length ? digest(JSON.stringify(sources)) : null;
+}
+
 function bindingId(change, hyp) {
-  return digest(JSON.stringify([change.id, change.research_path, change.summary_sha256, hyp.id, hyp.revision]));
+  const identity = [change.id, change.research_path, change.summary_sha256, hyp.id, hyp.revision];
+  if (change.source_lines_sha256) identity.push(change.source_lines_sha256);
+  return digest(JSON.stringify(identity));
 }
 
 function termsDigest(card, sourceDigest, experiment) {
@@ -752,6 +756,8 @@ async function prepare(root, args) {
   }
   const { experiment, source } = await committedTerms(root, acceptedActionBlock(snap.summary, args), card);
   const change = { id: args.id, research_path: snap.researchPath, summary_sha256: snap.sha };
+  const sourceLines = sourceLinesDigest(snap.summary);
+  if (sourceLines) change.source_lines_sha256 = sourceLines;
   const hypothesis = { id: args.hyp, revision: args.rev, sha256: termsDigest(card, source.sha256 ?? null, experiment), criterion_sha256: digest(card.criterion) };
   const binding_id = bindingId(change, hypothesis);
   const record = { schema: 'aifhub.hypothesis-link.v1', owner: 'aifhub-plan-context', binding_id, change, hypothesis, source, experiment };
@@ -801,6 +807,22 @@ async function publish(root, args, beforePublish) {
   if (existing) {
     if (!sameBinding(existing, record, bytes)) refuse('binding_conflict');
     return { ok: true, binding_id: record.binding_id, created: false };
+  }
+  if (record.change.source_lines_sha256) {
+    // Older writers keyed only by the upstream digest. Reuse an identical legacy
+    // record in place. A pinned source revision change gets its own new file.
+    const { source_lines_sha256, ...change } = record.change;
+    const legacyId = bindingId(change, record.hypothesis);
+    const legacy = await readPublishedBinding(root, dir + '/' + legacyId + '.json');
+    if (legacy) {
+      const expected = { ...record, change, binding_id: legacyId };
+      if (sameBinding(legacy, expected, Buffer.from(JSON.stringify(expected, null, 2) + '\n'))) {
+        return { ok: true, binding_id: legacyId, created: false };
+      }
+      const previous = parseStrictJson(legacy.toString('utf8'));
+      validateRecord(previous, change.id, legacyId);
+      if (JSON.stringify(previous.source) === JSON.stringify(record.source)) refuse('binding_conflict');
+    }
   }
   const directory = await safeProviderPath(root, dir);
   await mkdir(directory.path, { recursive: true });
@@ -871,6 +893,7 @@ function validateRecord(record, id, fileId) {
   const { change, hypothesis, source, experiment } = record ?? {};
   if (record?.schema !== 'aifhub.hypothesis-link.v1' || record.owner !== 'aifhub-plan-context'
     || record.binding_id !== fileId || change?.id !== id || typeof change.research_path !== 'string'
+    || (Object.hasOwn(change, 'source_lines_sha256') && !isHash(change.source_lines_sha256))
     || !isHash(change.summary_sha256) || !/^HYP-[0-9]{1,16}$/.test(hypothesis?.id)
     || !Number.isSafeInteger(hypothesis.revision) || hypothesis.revision <= 0 || !isHash(hypothesis.sha256)
     || (Object.hasOwn(hypothesis, 'criterion_sha256') && !isHash(hypothesis.criterion_sha256))
@@ -936,7 +959,8 @@ async function bindingStatus(root, id) {
     try {
       const record = parseStrictJson(await readText(root, inputs.dir + '/' + name, 'binding_invalid'));
       validateRecord(record, id, fileId);
-      if (snap && (snap.sha !== record.change.summary_sha256 || snap.researchPath !== record.change.research_path)) {
+      if (snap && (snap.sha !== record.change.summary_sha256 || snap.researchPath !== record.change.research_path
+        || (record.change.source_lines_sha256 && sourceLinesDigest(snap.summary) !== record.change.source_lines_sha256))) {
         bindings.push({ ...row, status: 'stale', reasons: ['change_changed'] });
         continue;
       }

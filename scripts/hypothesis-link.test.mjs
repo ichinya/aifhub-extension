@@ -5,6 +5,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { prepareQaManifest } from './qa-manifest.mjs';
+import { qaStore } from './qa-manifest-store.mjs';
+import { observeQaSnapshot } from './qa-manifest-inputs.mjs';
 import { resolvePlanContextCommand } from './common-plan-resolver.mjs';
 
 const change = 'link-example';
@@ -1242,3 +1245,91 @@ for (const [name, opts] of Object.entries({
     await assert.rejects(stat(path.join(root, 'local-state')), { code: 'ENOENT' });
   });
 }
+
+test('source-only rebase preserves the old binding and publishes the new source once', async t => {
+  const base = documents('en', {}).summary.replace(fields[1] + '. ', '');
+  const make = revision => {
+    const ref = 'SYN-001 revision ' + revision + ' section 1';
+    return { ...sourceCard(ref), summary: base + '\nSource: ' + ref, hash: sha256(base + '\n') };
+  };
+  const { root } = await fixture(t, 'en', make(1));
+  const first = await bind(root);
+  assert.equal(first.code, 0, first.stdout);
+  const old = JSON.parse(first.stdout).binding_id;
+  const pathname = path.join(root, dataDir, old + '.json');
+  const bytes = await readFile(pathname);
+  const next = documents('en', make(2));
+  await writeFile(path.join(root, source), next.research);
+  await writeFile(path.join(root, 'openspec/changes', change, 'proposal.md'), next.proposal);
+  const second = await bind(root);
+  assert.equal(second.code, 0, second.stdout);
+  const id = JSON.parse(second.stdout).binding_id;
+  assert.notEqual(id, old);
+  assert.deepEqual(JSON.parse((await bind(root)).stdout), { ok: true, binding_id: id, created: false });
+  const rows = await status(root);
+  assert.equal(rows.find(row => row.binding_id === old).status, 'stale');
+  assert.equal(rows.find(row => row.binding_id === id).status, 'current');
+  assert.deepEqual(await readFile(pathname), bytes);
+});
+
+for (const [description, summary, error] of [
+  ['historical source in Outcome', documents('en', {}).summary.replace(fields[1] + '. ', '') + ' Outcome: see (' + fields[1] + ').', 'source_revision_unavailable'],
+  ['explicit refusal', documents('en', {}).summary.replace('Accepted action: EXP-001 revision 1.', 'Accepted action: not approved. Experiment: EXP-001 revision 1.'), 'action_not_committed'],
+  ['unauthorized action', documents('en', {}).summary.replace('Accepted action: EXP-001 revision 1.', 'Accepted action: not authorized. Experiment: EXP-001 revision 1.'), 'action_not_committed'],
+  ['bulleted fields', ['HYP-001 revision 1', '- Accepted action: evaluate EXP-001 revision 1', '- Source: ' + fields[1], '- Conditions: ' + fields[2], '- Criterion: ' + fields[5], '- Constraints: ' + fields[6]].join('\n'), null]
+]) {
+  test('agreed fields: ' + description, async t => {
+    const { root } = await fixture(t, 'en', { summary });
+    const result = await bind(root);
+    assert.equal(result.code, error ? 2 : 0, result.stdout);
+    if (error) assert.equal(JSON.parse(result.stdout).error, error);
+    else assert.equal((await status(root))[0].status, 'current');
+  });
+}
+
+test('QA enrollment survives bind in the configured state directory', async t => {
+  const { root } = await fixture(t);
+  const git = (...args) => execFileSync('git', args, { cwd: root });
+  git('add', '.');
+  git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture');
+  const scope = ['openspec/changes/' + change];
+  const toolchain = [{ name: 'fixture-node', sha256: sha256('node') }];
+  const options = { rootDir: root, changeId: change, scope, environment: {},
+    checks: [{ id: 'check-verify', gate: 'verify', profile: 'declared.v1', dependencies_complete: true,
+      inputs: scope, command: { argv: ['fixture'], cwd: '.' }, toolchain, env_inputs: [], requires_observed: false }],
+    providers: { requirements: async () => ({ gates: ['verify'], independent_roles: [], evidence: [] }), toolchain: async () => toolchain } };
+  const enrollment = await prepareQaManifest(options);
+  assert.equal(enrollment.ok, true, JSON.stringify(enrollment));
+  const store = await qaStore(options);
+  const { payload } = await store.manifest();
+  const before = await observeQaSnapshot(store, payload);
+  const result = await bind(root);
+  assert.equal(result.code, 0, result.stdout);
+  assert.equal((await observeQaSnapshot(store, payload)).digest, before.digest);
+  const link = dataDir + '/' + JSON.parse(result.stdout).binding_id + '.json';
+  const neighbor = dataDir + '-outside/link.json';
+  const projected = await observeQaSnapshot(store, payload, { SnapshotProvider: async () => ({
+    complete: true, worktree_identity: 'fixture', modules: before.modules, files: {}, directory_names: [dataDir],
+    ignored_names: [link, neighbor], changed_paths: [link] }) });
+  assert.deepEqual(projected.ignored_names, [neighbor]);
+  assert.deepEqual(projected.changed_paths, []);
+});
+
+test('rebinding an unchanged legacy source-line record reuses its original ID and bytes', async t => {
+  const base = documents('en', {}).summary.replace(fields[1] + '. ', '');
+  const { root } = await fixture(t, 'en', { summary: base + '\nSource: ' + fields[1], hash: sha256(base + '\n') });
+  const result = await bind(root);
+  assert.equal(result.code, 0, result.stdout);
+  const dir = path.join(root, dataDir);
+  const modernFile = path.join(dir, JSON.parse(result.stdout).binding_id + '.json');
+  const record = JSON.parse(await readFile(modernFile));
+  delete record.change.source_lines_sha256;
+  record.binding_id = sha256(JSON.stringify([change, source, record.change.summary_sha256, 'HYP-001', 1]));
+  const bytes = JSON.stringify(record, null, 2) + '\n';
+  await writeFile(path.join(dir, record.binding_id + '.json'), bytes);
+  await rm(modernFile);
+  assert.deepEqual(JSON.parse((await bind(root)).stdout), { ok: true, binding_id: record.binding_id, created: false });
+  assert.equal((await status(root))[0].status, 'current');
+  assert.deepEqual(await readdir(dir), [record.binding_id + '.json']);
+  assert.equal(await readFile(path.join(dir, record.binding_id + '.json'), 'utf8'), bytes);
+});
