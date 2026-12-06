@@ -7,6 +7,8 @@ import path from 'node:path';
 import { digest, canonical, portablePath, identifier, requireValue, storeFor } from './workflow-state-store.mjs';
 import { QA_LIMITS, sorted, within, withinCi, jsonValue } from './qa-manifest-store.mjs';
 
+import { hypothesisStoragePaths } from './hypothesis-storage-paths.mjs';
+
 const exec = promisify(execFile);
 // Stage-2 telemetry (#270): caller-supplied accumulator for measured operation
 // durations. Telemetry never enters the returned snapshot/fingerprint material —
@@ -92,10 +94,13 @@ export async function observeQaSnapshot(store, payload, options = {}) {
 }
 
 async function observeQaSnapshotInner(store, payload, options = {}) {
+  const paths = payload.target.flow === 'openspec' && store.root
+    ? await hypothesisStoragePaths(store.root, payload.target.id).catch(() => null) : null;
+  const hypothesisNamespace = p => Boolean(paths && within(p, paths.dir));
   const provider = options.SnapshotProvider ?? options.snapshotProvider;
   const observed = provider
     ? await (typeof provider === 'function' ? provider : provider.observe.bind(provider))({ rootDir: store.root, payload })
-    : await filesystemSnapshot(store, payload, options);
+    : await filesystemSnapshot(store, payload, options, hypothesisNamespace);
   requireValue(observed && observed.complete === true && typeof observed.worktree_identity === 'string'
     && observed.worktree_identity.length > 0, 'snapshot-incomplete', true);
   requireValue(observed.files && typeof observed.files === 'object', 'snapshot-incomplete', true);
@@ -133,7 +138,7 @@ async function observeQaSnapshotInner(store, payload, options = {}) {
   // predicate is literal and not parameterized by payload.target.id; the
   // writer refuses custom state roots and is git-guarded pre-write.
   const decisionCorrectionsNamespace = p => within(p, '.ai-factory/state/decision-corrections');
-  const closedNamespace = p => compositionsNamespace(p) || readabilityNamespace(p) || requirementLintNamespace(p) || claimEvidenceNamespace(p) || traceLinkSuggestionsNamespace(p) || contextSelectionOverlayNamespace(p) || decisionCorrectionsNamespace(p);
+  const closedNamespace = p => hypothesisNamespace(p) || compositionsNamespace(p) || readabilityNamespace(p) || requirementLintNamespace(p) || claimEvidenceNamespace(p) || traceLinkSuggestionsNamespace(p) || contextSelectionOverlayNamespace(p) || decisionCorrectionsNamespace(p);
   // Declared roots inside a closed runtime namespace fail closed on the
   // provider path too: without this check an injected provider whose scope
   // covers a closed namespace would silently hide that scope's own content
@@ -233,7 +238,7 @@ async function checkFingerprintsInner(payload, snapshot, options = {}) {
   return fingerprints;
 }
 
-async function filesystemSnapshot(store, payload, options) {
+async function filesystemSnapshot(store, payload, options, hypothesisNamespace) {
   const run = options.execFile ?? exec;
   async function git(args) {
     const value = await run('git', args, { cwd: store.root, encoding: 'utf8', windowsHide: true,
@@ -247,7 +252,7 @@ async function filesystemSnapshot(store, payload, options) {
     || ['manifest.json', 'enrollment.json', 'publication.json', 'qa.lock', 'verify.md',
       ...(payload.target.flow === 'classic' ? ['gates'] : ['rules.md']), 'review.md', 'security.md', 'coverage.json', 'done-readiness.json', '.gitignore', 'raw', 'openspec-validation.json', 'openspec-status.json']
       .some(name => withinCi(p, `${store.qa}/${name}`));
-  const excluded = p => within(p, '.git') || qaInternal(p)
+  const excluded = p => within(p, '.git') || qaInternal(p) || hypothesisNamespace(p)
     || within(p, `.ai-factory/state/${payload.target.id}/compositions`)
     || within(p, `.ai-factory/state/${payload.target.id}/readability`)
     || within(p, `.ai-factory/state/${payload.target.id}/requirement-lint`)

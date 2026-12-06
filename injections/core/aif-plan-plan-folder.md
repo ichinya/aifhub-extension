@@ -147,6 +147,18 @@ Reconcile requirements before exploring an implementation:
 
 Add an exact `## Requirements Reconciliation` section to `proposal.md` when multiple authoritative sources materially constrain the work, a conflict was resolved by an explicit user or project decision, independent behavior dimensions exist, or a representative real artifact is required. Keep it compact: declared authority, cited decisions with source paths, the applicable combination table, and verification evidence. Omit the complete heading and body for simple work where none of these signals applies; never emit a placeholder section. The heading is a fixed English compatibility token parsed by downstream workflow checks: do not translate or rename it, and preserve an existing section verbatim during replanning.
 
+#### Optional hypothesis binding
+
+When the user explicitly selects an accepted HYP revision for this change, use the action and experiment revision agreed in its `## Research Context`. Offer to record the link once the planning owner has saved and validated the canonical proposal. An explicit request to bind that revision is sufficient authorization. Run from the project root:
+
+```bash
+ai-factory aifhub-plan-context hypothesis bind --change <change-id> --hypothesis <HYP-id> --revision <revision> --json
+```
+
+Use the numeric revision and exact HYP ID supplied by the owner. A conditional planning status leaves the action unbound. Ordinary planning proceeds without invoking either hypothesis operation. A successful bind records a runtime reference; the research owner retains responsibility for observations and the experiment outcome.
+
+For the exact invocation above, exit code `2` with the single stdout line `Plan resolver: invalid_arguments` identifies an older resolver. Report `hypothesis binding unavailable` for the requested link and continue ordinary planning. For a JSON error, surface its bounded reason and leave the link unresolved. An empty result, invalid output or command failure cannot establish a binding.
+
 #### Optional requirement ambiguity lint (opt-in, advisory)
 
 - OpenSpec-native only; legacy classic mode never runs this scan. This scan never replaces `## Requirements Reconciliation`, requirement reconciliation gates, or the upstream conflict STOP semantics: a `suspected_requirement_revision_conflict` finding describes suspected ambiguity inside one presented requirement with exactly two source refs and never authorizes editing requirements or deciding for the owner. Cross-source plan-level conflicts stay with the reconciliation gate.
