@@ -1,7 +1,9 @@
 // Test-only Git observation injection; actual execution validators/freshness/store stay intact.
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { fakeRepository } from './snapshot-test.mjs';
@@ -35,23 +37,26 @@ export async function deliveryProject(t, { mode = 'openspec', plans = '.ai-facto
   await git('git', ['commit', '-qm', 'fixture'], { cwd: f.root });
   globalThis[slot] = {};
   t.after(() => { delete globalThis[slot]; });
+  // Put short file URLs in the import graph. Embedding each dependency's full
+  // source in every importer multiplies memory retained by the ESM cache.
+  const moduleDir = await mkdtemp(path.join(os.tmpdir(), 'aif-delivery-modules-'));
+  t.after(() => rm(moduleDir, { recursive: true, force: true, maxRetries: 3 }));
   async function load(name, edit = source => source) {
     const url = new URL(`../${name}`, import.meta.url);
     let source = await readFile(url, 'utf8');
     source = source.replace(/(['"])(\.\/[^'"\n]+\.mjs)\1/g, (_, quote, relative) => `${quote}${modules[relative.slice(2)] ?? new URL(relative, url).href}${quote}`);
     source = edit(source) + `\n//# sourceURL=delivery-fixture-${name}\n`;
-    const href = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+    const filename = path.join(moduleDir, name);
+    await writeFile(filename, source);
+    const href = pathToFileURL(filename).href;
     modules[name] = href;
     return import(href);
   }
   // Obtain the same production snapshot implementation with injected Git observations.
-  const storeUrl = new URL('../workflow-state-store.mjs', import.meta.url);
-  let store = await readFile(storeUrl, 'utf8');
   const gitKey = `delivery-git-${randomUUID()}`; globalThis[gitKey] = f.git;
   t.after(() => { delete globalThis[gitKey]; });
-  store = store.replace('const exec = promisify(execFile);', `const exec = globalThis[${JSON.stringify(gitKey)}];`);
-  store += '\n//# sourceURL=delivery-fixture-workflow-state-store.mjs\n';
-  modules['workflow-state-store.mjs'] = `data:text/javascript;base64,${Buffer.from(store).toString('base64')}`;
+  await load('workflow-state-store.mjs', source => source.replace('const exec = promisify(execFile);',
+    `const exec = globalThis[${JSON.stringify(gitKey)}];`));
   await load('execution-task-source.mjs'); await load('execution-records.mjs'); await load('execution-transactions.mjs');
   const execution = await load('execution-state.mjs', source => source
     .replace(/import\((['"])[^'"\n]*\/host-delivery\.mjs\1\)/, `Promise.resolve(globalThis[${JSON.stringify(slot)}].delivery)`)

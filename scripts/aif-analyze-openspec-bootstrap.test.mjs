@@ -478,7 +478,7 @@ describe('aif-analyze OpenSpec-native bootstrap contract', () => {
       'canValidate: boolean',
       'canArchive: boolean',
       'version: string | null',
-      'supportedRange: ">=1.3.1 <2.0.0"',
+      'supportedRange: ">=1.3.1 <2.2.0"',
       'requiresNode: ">=20.19.0"',
       'nodeSupported: boolean',
       'versionSupported: boolean',
@@ -486,7 +486,7 @@ describe('aif-analyze OpenSpec-native bootstrap contract', () => {
       'Installed-project capability reads should prefer the AIFHub mode wrapper',
       'Source-repo direct runner detection is allowed only when working inside the extension package source tree',
       'Missing or unsupported OpenSpec CLI is a degraded capability state, not a bootstrap failure',
-      'If `reason` is `unsupported-version`, recommend installing or updating OpenSpec CLI to `>=1.3.1 <2.0.0`.'
+      'If `reason` is `unsupported-version`, recommend installing or updating OpenSpec CLI to `>=1.3.1 <2.2.0`.'
     ]) {
       assertIncludes(skill, expected, 'skills/aif-analyze/SKILL.md');
     }
@@ -502,7 +502,7 @@ describe('aif-analyze OpenSpec-native bootstrap contract', () => {
 
     assert.equal(latestReviewedVersion, '1.17.0', 'OpenSpec analyze reviewed baseline');
     assert.equal(metadata.sources.openspec.baselineVersion, '1.3.1');
-    assert.equal(metadata.sources.openspec.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(metadata.sources.openspec.supportedRange, '>=1.3.1 <2.2.0');
     assert.deepEqual(metadata.sources.openspec.reviewedPrereleaseVersions, ['1.6.0-beta.1']);
     assert.equal(metadata.sources.openspec.requiresNode, '>=20.19.0');
     assert.deepEqual(metadata.sources.openspec.reviewedStableVersions, [

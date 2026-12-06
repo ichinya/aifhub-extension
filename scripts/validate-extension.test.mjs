@@ -90,7 +90,7 @@ function validAifhubMetadata(extra = {}) {
         url: 'https://github.com/Fission-AI/OpenSpec',
         version: '1.17.0',
         baselineVersion: '1.3.1',
-        supportedRange: '>=1.3.1 <2.0.0',
+        supportedRange: '>=1.3.1 <2.2.0',
         reviewedStableVersions: ['1.3.1', '1.4.0', '1.4.1', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.13.1', '1.13.2', '1.14.0', '1.14.1', '1.14.2', '1.14.3', '1.15.0', '1.16.0', '1.16.1', '1.17.0'],
         reviewedPrereleaseVersions: ['1.6.0-beta.1'],
         lastSync: '2026-09-01',
@@ -199,7 +199,7 @@ describe('validate-extension.mjs', () => {
       '1.17.0'
     ], 'ordered reviewed stable ledger');
     assert.equal(openspec.baselineVersion, '1.3.1');
-    assert.equal(openspec.supportedRange, '>=1.3.1 <2.0.0');
+    assert.equal(openspec.supportedRange, '>=1.3.1 <2.2.0');
     assert.equal(OPENSPEC_SUPPORTED_RANGE, openspec.supportedRange);
     assert.deepEqual(openspec.reviewedPrereleaseVersions, ['1.6.0-beta.1']);
     assert.equal(openspec.requiresNode, '>=20.19.0');

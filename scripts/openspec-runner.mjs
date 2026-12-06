@@ -4,7 +4,7 @@ import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-export const OPENSPEC_SUPPORTED_RANGE = '>=1.3.1 <2.0.0';
+export const OPENSPEC_SUPPORTED_RANGE = '>=1.3.1 <2.2.0';
 export const OPENSPEC_NODE_RANGE = '>=20.19.0';
 export const OPENSPEC_LATEST_REVIEWED_VERSION = '1.17.0';
 // npm-channel engine floor introduced by upstream OpenSpec 1.16.0. Diagnostics-only:
@@ -15,7 +15,7 @@ export const OPENSPEC_PACKAGE_NODE_SINCE = '1.16.0';
 
 const execFileAsync = promisify(execFileCallback);
 const OPENSPEC_MIN_VERSION = '1.3.1';
-const OPENSPEC_MAX_VERSION = '2.0.0';
+const OPENSPEC_MAX_VERSION = '2.2.0';
 const NODE_MIN_VERSION = '20.19.0';
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 const WINDOWS_SCRIPT_EXTENSIONS = ['.cmd', '.bat'];
@@ -673,7 +673,7 @@ function createDetectionResult(overrides = {}) {
   // npm-channel engines marker (1.16.0+): diagnostics-only, additive, and derived
   // from the reported CLI version rather than the installed package manifest.
   const packageNodeMarkerApplies = versionSupported && satisfiesGte(version, OPENSPEC_PACKAGE_NODE_SINCE);
-  const packageFloorSemver = OPENSPEC_PACKAGE_NODE_FLOOR.replace(/^>=/, '');
+  const packageFloor = satisfiesGte(version, '2.1.0') ? '>=22.20.0' : OPENSPEC_PACKAGE_NODE_FLOOR;
 
   return {
     available: overrides.available ?? false,
@@ -687,8 +687,8 @@ function createDetectionResult(overrides = {}) {
     requiresNode: OPENSPEC_NODE_RANGE,
     nodeVersion,
     nodeSupported,
-    packageRequiresNode: packageNodeMarkerApplies ? OPENSPEC_PACKAGE_NODE_FLOOR : null,
-    packageNodeSupported: packageNodeMarkerApplies ? satisfiesGte(nodeVersion, packageFloorSemver) : null,
+    packageRequiresNode: packageNodeMarkerApplies ? packageFloor : null,
+    packageNodeSupported: packageNodeMarkerApplies ? satisfiesGte(nodeVersion, packageFloor.slice(2)) : null,
     command: overrides.command ?? 'openspec',
     commandSource: overrides.commandSource ?? 'path',
     reason: overrides.reason ?? null,

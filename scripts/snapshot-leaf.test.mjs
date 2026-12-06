@@ -82,6 +82,8 @@ test(`authoritative read rejects ${variant} at a deterministic boundary and clos
   if (variant === 'mode' && process.platform === 'win32') return t.skip('POSIX executable mode unavailable on Windows');
   if (variant === 'directory' && process.platform === 'win32') return t.skip('Windows denies renaming a directory containing an open fd; execute POSIX race on Linux');
   const p = await fakeRepository(t), store = await storeFor(p.root), filename = path.join(p.root, 'data/a.txt');
+  // The write must change observable metadata even within one Windows clock tick.
+  if (variant === 'same-length') await fs.utimes(filename, new Date(0), new Date(0));
   const originalOpen = fs.open, originalLstat = fs.lstat; let closed = false, hit = false, capabilityUnavailable = false;
   if (variant === 'ancestor-identity') fs.lstat = async (...args) => {
     const info = await originalLstat(...args);

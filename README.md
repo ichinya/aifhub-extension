@@ -338,11 +338,11 @@ OpenSpec is optional for extension install and AI Factory-only workflows.
 | Capability | Requirement |
 |---|---|
 | AI Factory extension install/use | `ai-factory >=2.11.0 <3.0.0` from `aifhub-extension.json -> compat.ai-factory` |
-| OpenSpec-native validation/archive | OpenSpec CLI `>=1.3.1 <2.0.0` |
-| OpenSpec CLI runtime | Node `>=20.19.0` (runner `.mjs` process; the npm delivery channel itself requires Node `>=22.12.0` since OpenSpec `1.16.0`) |
+| OpenSpec-native validation/archive | OpenSpec CLI `>=1.3.1 <2.2.0` |
+| OpenSpec CLI runtime | Node `>=20.19.0` (runner `.mjs` process; the npm delivery channel itself requires Node `>=22.12.0` for OpenSpec 1.16.0 through 2.0.0 and `>=22.20.0` for 2.1.x) |
 | OpenSpec skills/commands | Not installed by this extension |
 
-The reviewed OpenSpec baseline is OpenSpec `1.17.0`, reviewed cumulatively from baseline `1.3.1` and including prerelease `1.6.0-beta.1`, while the compatible stable CLI range remains `>=1.3.1 <2.0.0`. The `1.17.0` checkpoint is bound independently to official Git tag `v1.17.0` at commit `579fcac57ae00c2dff38f971b6d88b6f1f098b8a` and to checksum-verified npm package `@fission-ai/openspec@1.17.0`; this is local exact-package evidence (direct CLI probes), not the full live-driver receipt and not CI or production evidence. The npm delivery channel requires Node `>=22.12.0` since OpenSpec `1.16.0`, while the runner itself remains an `.mjs` process on Node `>=20.19.0`; on Node 20-21 hosts the compatible choices are the standalone binary channel (its own custody chain, outside the npm matrix) or staying on the compatible npm `1.15.x` line. See [OpenSpec Compatibility](docs/openspec-compatibility.md) for the reviewed-release ledger, exact CLI matrix, and adapter-only ownership notes.
+The reviewed OpenSpec baseline is OpenSpec `1.17.0`, reviewed cumulatively from baseline `1.3.1` and including prerelease `1.6.0-beta.1`, while the compatible stable CLI range remains `>=1.3.1 <2.2.0`. The `1.17.0` checkpoint is bound independently to official Git tag `v1.17.0` at commit `579fcac57ae00c2dff38f971b6d88b6f1f098b8a` and to checksum-verified npm package `@fission-ai/openspec@1.17.0`; this is local exact-package evidence (direct CLI probes), not the full live-driver receipt and not CI or production evidence. The npm delivery channel requires Node `>=22.12.0` for OpenSpec 1.16.0 through 2.0.0 and `>=22.20.0` for 2.1.x, while the runner itself remains an `.mjs` process on Node `>=20.19.0`; on Node 20-21 hosts the compatible choices are the standalone binary channel (its own custody chain, outside the npm matrix) or staying on the compatible npm `1.15.x` line. See [OpenSpec Compatibility](docs/openspec-compatibility.md) for the reviewed-release ledger, exact CLI matrix, and adapter-only ownership notes.
 
 OpenSpec `validate --archived` is advisory-only. It is not part of package validation scripts, tracked CI, the shared runner's current-change validation argv, `/aif-verify`, `/aif-done`, or the release acceptance PASS boolean. The [1.17.0 audit](docs/openspec-1.17.0-audit.md) adds the cumulative 1.16.0-1.17.0 custody checkpoints, the npm Node `>=22.12.0` channel split, the 1.16.x strict classes and the documented >500-character strict-warning debt. The [1.15.0 audit](docs/openspec-1.15.0-audit.md) adds seven cumulative custody checkpoints, strict-warning fixtures, resolved-in-1.13.1 show completeness and standalone docs-only boundaries. The [1.13.0 audit](docs/openspec-1.13.0-audit.md) covers apply warnings, repeated sections, fenced coverage and archive preservation. The [1.12.0 audit](docs/openspec-1.12.0-audit.md) adds findings reports, advisory archive preflight and repository-grounded planning. The [1.11.0 audit](docs/openspec-1.11.0-audit.md) covers optional diff/batch reads, strict Purpose remediation, archive rename ordering, schema rollback, and Antigravity shared-root migration; those optional commands and generated tools remain upstream-owned.
 
@@ -350,7 +350,9 @@ When the OpenSpec CLI is missing or unsupported, OpenSpec-aware commands report 
 
 For each OpenSpec operation, the shared resolver selects exactly one CLI source in this order: an explicit non-empty extension API `options.command`, project-local `node_modules/.bin/openspec` (`openspec.cmd` on Windows), then `openspec` from `PATH`. An explicit or project-local selection is authoritative: a failure never silently falls through to another installation. AIFHub does not use `npx`, search parent projects, download, or auto-install OpenSpec. Diagnostics expose only the bounded command plus `explicit`, `project-local`, or `path` source.
 
-If the OpenSpec CLI is present but outside `>=1.3.1 <2.0.0`, update or reinstall the CLI before relying on validation/archive. The bootstrap still reports this as degraded capability rather than an install failure.
+The upper bound of that range is a local delta: OpenSpec `2.0.0` through `2.1.1` are accepted on measured command compatibility, not on a review, and `2.2.0` upward is refused. See [OpenSpec Compatibility](docs/openspec-compatibility.md#local-2x-range-adaptation).
+
+If the OpenSpec CLI is present but outside `>=1.3.1 <2.2.0`, update or reinstall the CLI before relying on validation/archive. The bootstrap still reports this as degraded capability rather than an install failure.
 
 OpenSpec CLI integration is adapter-only: users keep calling `/aif-plan`, `/aif-improve`, `/aif-implement`, `/aif-verify`, `/aif-done`, and `/aif-mode`; the extension never installs OpenSpec command skills.
 
@@ -403,7 +405,7 @@ Switching to AI Factory-only mode updates the legacy path profile and preserves 
 | Symptom | Action |
 |---|---|
 | OpenSpec CLI missing | Continue in degraded mode for planning or install a compatible `openspec` CLI before validation/archive-required finalization. |
-| Node too old | Use Node `>=20.19.0` for OpenSpec validation/archive (runner process); updating the npm-channel CLI to `1.16.0+` additionally requires Node `>=22.12.0` — on Node 20-21 hosts use the standalone binary channel or stay on the compatible npm `1.15.x` line. |
+| Node too old | Use Node `>=20.19.0` for OpenSpec validation/archive (runner process); updating the npm-channel CLI requires Node `>=22.12.0` for 1.16.0 through 2.0.0 and `>=22.20.0` for 2.1.x — on Node 20-21 hosts use the standalone binary channel or stay on the compatible npm `1.15.x` line. |
 | Invalid delta spec | Fix `openspec/changes/<change-id>/specs/**/spec.md`, then rerun `/aif-verify <change-id>`. |
 | Ambiguous active change | Pass an explicit `<change-id>` or update `.ai-factory/state/current.yaml`. |
 | Missing or stale generated rules | Regenerate derived rules from OpenSpec specs before relying on rules guidance. |

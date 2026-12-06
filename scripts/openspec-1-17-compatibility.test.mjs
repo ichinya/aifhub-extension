@@ -28,7 +28,7 @@ function writeConfig(rootDir) {
 
 describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
   it('advances freshness to 1.17.0 while keeping the stable range, Node floor and prerelease exclusion', async () => {
-    assert.equal(OPENSPEC_SUPPORTED_RANGE, '>=1.3.1 <2.0.0');
+    assert.equal(OPENSPEC_SUPPORTED_RANGE, '>=1.3.1 <2.2.0');
     assert.equal(OPENSPEC_NODE_RANGE, '>=20.19.0');
     assert.equal(OPENSPEC_LATEST_REVIEWED_VERSION, '1.17.0');
     assert.equal(OPENSPEC_PACKAGE_NODE_FLOOR, '>=22.12.0');
@@ -39,7 +39,8 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
       ['1.16.0', '20.19.0', true, true], ['1.16.1', '20.19.0', true, true],
       ['1.17.0', '20.19.0', true, false], ['1.17.1', '20.19.0', true, false],
       ['1.17.0', '18.20.8', false, false], ['1.17.0', '20.18.0', false, false],
-      ['1.3.0', '20.19.0', false, null], ['2.0.0', '20.19.0', false, null],
+      ['1.3.0', '20.19.0', false, null], ['2.0.0', '20.19.0', true, false],
+      ['2.1.1', '20.19.0', true, false], ['2.2.0', '20.19.0', false, null],
       ['1.17.1-beta.1', '20.19.0', false, null]
     ]) {
       const result = await detectOpenSpec({ nodeVersion, executor: async () => ({ exitCode: 0, stdout: version, stderr: '' }) });
@@ -60,7 +61,11 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
       ['1.15.1', '20.19.0', null, null],
       ['1.15.1', '22.12.0', null, null],
       ['1.3.0', '22.12.0', null, null],
-      ['2.0.0', '22.12.0', null, null],
+      ['2.0.0', '22.12.0', '>=22.12.0', true],
+      ['2.1.0', '22.19.0', '>=22.20.0', false],
+      ['2.1.0', '22.20.0', '>=22.20.0', true],
+      ['2.1.1', '22.12.0', '>=22.20.0', false],
+      ['2.1.1', '22.20.0', '>=22.20.0', true],
       ['1.17.1-beta.1', '22.12.0', null, null]
     ]) {
       const result = await detectOpenSpec({ nodeVersion, executor: async () => ({ exitCode: 0, stdout: version, stderr: '' }) });
@@ -182,7 +187,7 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
     const skillVersion = await readAnalyzeSkillVersion();
     assert.ok(skillVersion.ok, skillVersion.error?.message);
     assert.ok(compareStableAiFactoryVersions(skillVersion.version, '0.22.0') >= 0, 'aif-analyze requires a stable version at or above 0.22.0');
-    assert.ok(skill.includes('When `packageNodeSupported` is `false` (npm channel requires Node `>=22.12.0` from package `1.16.0` onward)'), 'npm-engine advisory bullet');
+    assert.ok(skill.includes('use the selected release’s `packageRequiresNode`'), 'npm-engine advisory bullet');
   });
 });
 
