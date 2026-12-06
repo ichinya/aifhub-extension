@@ -1,10 +1,14 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { cp, link, mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { debuglog } from 'node:util';
 import { runProviderProcess } from './provider-process.mjs';
+import { observeTreeFault, withTreeDeadline } from './fixtures/process-tree-test-deadline.mjs';
 import { providerRevision, readProviderFile } from './provider-files.mjs';
 import { normalizeProviderPolicies, parseProviderConfig, providerGate } from './provider-policy.mjs';
 import { HLV_COMMAND_CONTRACT, normalizeHlvResult, runHlvOperation } from './hlv-provider.mjs';
@@ -15,7 +19,25 @@ import { initializeEnabledTools, renderConfigForMode } from './aif-artifact-sync
 const fixtures = fileURLToPath(new URL('../test/fixtures/validation-providers/', import.meta.url));
 const { sources: { hlv: hlvSource } } = JSON.parse(await readFile(new URL('../aifhub-extension.json', import.meta.url), 'utf8'));
 const roots = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+const debugCleanup = debuglog('aif-provider-test');
+async function removeProviderFixture(root, removeTree = rm) {
+  const options = { recursive: true, force: true };
+  debugCleanup('[FIX] removing fixture %s', path.basename(root));
+  try {
+    await removeTree(root, options);
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'ENOTEMPTY') throw error;
+    // Other removals from the first traversal may still be pending on Windows.
+    // Back off once at the root; per-directory retries multiply with nesting.
+    debugCleanup('[FIX] retrying fixture %s after ENOTEMPTY', path.basename(root));
+    await delay(100);
+    await removeTree(root, options);
+  }
+  debugCleanup('[FIX] removed fixture %s', path.basename(root));
+}
+afterEach(async () => {
+  for (const root of roots.splice(0)) await removeProviderFixture(root);
+});
 async function project(kind = 'openspec-native') {
   const root = await mkdtemp(path.join(os.tmpdir(), 'aifhub-providers-'));
   roots.push(root);
@@ -161,6 +183,37 @@ test('required unavailable/unsupported providers block; optional results degrade
   assert.equal(providerGate('unavailable', 'required').blocking, true);
   assert.equal(providerGate('warn', 'required').blocking, false);
 });
+
+for (const [writes, expectation] of [[1, 'recovers from one late write'], [2, 'reports a second late write']]) {
+  test('Windows provider fixture cleanup ' + expectation, { skip: process.platform !== 'win32', timeout: 5000 }, async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'aifhub-cleanup-probe-'));
+    roots.push(root);
+    const providers = path.join(root, '.ai-factory/qa/provider-composition/providers');
+    await mkdir(providers, { recursive: true });
+    await writeFile(path.join(providers, 'evidence.json'), '{}');
+    const lateFile = path.join(providers, 'late.tmp');
+    let attempts = 0;
+    async function removeWithLateWrite(target, options) {
+      assert.equal(target, root);
+      attempts++;
+      // Control the gap between enumerating the entries and removing the
+      // now-empty directory. Windows supplies the actual rmdir error.
+      for (const name of await readdir(providers)) await rm(path.join(providers, name), options);
+      if (attempts <= writes) await writeFile(lateFile, '', { flag: 'wx' });
+      await rmdir(providers);
+      await rm(target, options);
+    }
+    const cleanup = removeProviderFixture(root, removeWithLateWrite);
+    if (writes === 1) {
+      await cleanup;
+      await assert.rejects(stat(root), { code: 'ENOENT' });
+    } else {
+      await assert.rejects(cleanup, { code: 'ENOTEMPTY', syscall: 'rmdir' });
+      assert.deepEqual(await readdir(providers), ['late.tmp']);
+    }
+    assert.equal(attempts, 2);
+  });
+}
 
 test('HLV contract matches the reviewed source ledger', () => {
   assert.equal(HLV_COMMAND_CONTRACT.toolVersion, hlvSource.version);
@@ -340,23 +393,53 @@ test('process runner classifies spawn errors, output limit, timeout and cancella
   assert.equal((await runProviderProcess(process.execPath, [], { signal: controller.signal })).outcome, 'cancelled');
 });
 
-test('timeout kills ordinary descendant processes before they can write later', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'aifhub-providers-tree-'));
-  roots.push(root);
+const treeCase = 'timeout kills ordinary descendant processes before they can write later';
+for (const stage of ['result', 'cleanup']) {
+  test('provider fails within its ' + stage + ' deadline', () => observeTreeFault(import.meta.url, treeCase, stage, 45_000));
+}
+
+test(treeCase, t => withTreeDeadline(treeCase, 45_000, 'aifhub-providers-tree-', async run => {
+  const { directory: root, server, signal } = run;
   const target = path.join(root, 'descendant-survived.txt');
-  const trigger = path.join(root, 'runner-returned.txt');
-  // Arm the write only after the process boundary returns. A fixed five-second
-  // write deadline races Windows taskkill startup under load (the runner allows
-  // up to six seconds to reap), without proving that a descendant survived.
-  const descendant = `const fs = require('node:fs'); setInterval(() => { if (fs.existsSync(${JSON.stringify(trigger)})) { fs.writeFileSync(${JSON.stringify(target)}, 'bad'); process.exit(0); } }, 100); setTimeout(() => process.exit(0), 30000);`;
-  const parent = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {windowsHide:true,stdio:'inherit'}); console.log('descendant-started'); setInterval(()=>{},1000);`;
-  const result = await runProviderProcess(process.execPath, ['-e', parent], { cwd: root, timeoutMs: 2000 });
-  assert.equal(result.outcome, 'timeout');
-  assert.match(result.stdout, /descendant-started/);
-  await writeFile(trigger, 'ready');
-  await new Promise((resolve) => setTimeout(resolve, 4000));
-  await assert.rejects(stat(target));
-});
+  const pidFile = path.join(root, 'tree.json');
+  const timeoutMs = 60_000;
+  const nativeTimeout = globalThis.setTimeout;
+  let expire;
+  // Control only the provider deadline. Cold process startup and tree reaping
+  // use real time, and a descendant must already be able to receive a write request.
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    const timer = nativeTimeout(callback, ms, ...args);
+    if (ms === timeoutMs) expire = () => { clearTimeout(timer); callback(...args); };
+    return timer;
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening', { signal });
+  const descendant = `
+    const socket = require('node:net').connect(${server.address().port}, '127.0.0.1');
+    socket.on('data', () => {
+      require('node:fs').writeFileSync(${JSON.stringify(target)}, 'survived');
+      socket.end();
+    });
+    socket.on('connect', () => {
+      require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([process.ppid, process.pid]));
+      socket.write('R');
+    });
+    socket.on('error', () => process.exit(1));`;
+  const parent = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {windowsHide:true,stdio:'inherit'});`;
+  const connected = once(server, 'connection', { signal });
+  const pending = run.track(runProviderProcess(process.execPath, ['-e', parent], { cwd: root, timeoutMs, signal }));
+  const [socket] = await Promise.race([connected, pending.then(() => { throw new Error('Provider exited before descendant readiness'); })]);
+  const closed = new Promise(resolve => socket.once('close', resolve));
+  const [ready] = await once(socket, 'data', { signal });
+  assert.equal(ready.toString(), 'R');
+  assert.equal(typeof expire, 'function');
+  run.ready(JSON.parse(await readFile(pidFile, 'utf8')));
+  expire();
+  assert.equal((await run.result()).outcome, 'timeout');
+  if (!socket.destroyed) socket.end('write', () => {});
+  await closed;
+  await assert.rejects(stat(target), { code: 'ENOENT' });
+}));
 
 test('fake semantic provider negotiates a separate contract and preserves only neutral evidence', async () => {
   const manifest = JSON.parse(await readFile(path.join(fixtures, 'fake-lekalo-capabilities.json'), 'utf8'));
