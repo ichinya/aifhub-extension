@@ -135,9 +135,9 @@ function beforeImageStore(store, journal, applied) {
   if (!applied.length) return store;
   const images = new Map(applied.map(write => [pathKey(write.path), write]));
   const before = write => write.before === null ? null : Buffer.from(write.before, 'base64');
-  const readLeaf = async relative => {
+  const readLeaf = async (relative, options) => {
     const write = images.get(pathKey(relative));
-    if (!write) return store.readLeaf(relative);
+    if (!write) return store.readLeaf(relative, options);
     const data = before(write);
     return data === null ? null : { data, mode: journal.recovery?.before_modes[write.path] ?? 0 };
   };

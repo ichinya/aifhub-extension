@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, open, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -207,9 +207,18 @@ test('junction or symbolic Git admin directory fails closed', async t => {
 test('nested Git metadata cannot be a worker scope', async t => {
   const p = await project(t); await fails(p.call('start', p.start({ scope: ['api/.git'] })), 'protected-scope');
 });
-test('recursive leaves retain the 16 MiB file bound', async t => {
-  const p = await project(t); await p.put('api/openapi/large.bin', ''); await truncate(path.join(p.root, 'api/openapi/large.bin'), 16 * 1024 * 1024 + 1);
-  await fails(p.call('start', p.start()), 'unsupported-file');
+test('a large tracked leaf outside task scope permits admission and still detects drift', async t => {
+  const p = await project(t), name = 'api/openapi/large.bin';
+  await p.put(name, '');
+  const file = path.join(p.root, name);
+  await truncate(file, 17013180);
+  await p.moduleGit('api/openapi', 'add', 'large.bin');
+  await p.call('start', p.start({ scope: ['api/openapi/schema.yaml'] }));
+  assert.match((await p.run()).initial_worktree.files[name], /^[a-f0-9]{64}$/);
+  assert.equal((await p.resume()).resumable, true);
+  const handle = await open(file, 'r+');
+  try { await handle.write(Buffer.from([1]), 0, 1, 17013179); } finally { await handle.close(); }
+  await fails(p.resume(), 'outside-scope');
 });
 test('scoped file budget is aggregate across scopes, not per inventory call', async t => {
   const p = await project(t);
