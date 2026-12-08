@@ -437,7 +437,7 @@ openspec:
   canValidate: boolean
   canArchive: boolean
   version: string | null
-  supportedRange: ">=1.3.1 <2.2.0"
+  supportedRange: ">=1.3.1 <2.3.1"
   latestReviewedVersion: "1.17.0"
   versionOutdated: boolean | null
   requiresNode: ">=20.19.0"
@@ -455,12 +455,12 @@ openspec:
 - Do not guess a package manager. Recommend using the package manager or install method that already owns the selected CLI and rerunning `ai-factory aifhub-mode status --json` afterward.
 - Do not install, update, replace, or re-resolve OpenSpec automatically. Do not invoke `npx`, a package manager, network access, or `openspec update` from this skill.
 - When `versionOutdated: false`, do not recommend a downgrade, including when the supported selected version is newer than `latestReviewedVersion`.
-- For npm, use the selected release’s `packageRequiresNode`. OpenSpec 1.16.0 through 2.0.0 require Node `>=22.12.0`. OpenSpec 2.1.x requires Node `>=22.20.0`. If the runtime is too old, offer a compatible npm release, an upgrade to the target release’s Node floor, or the standalone binary channel. Apply the target floor when recommending an update even if the currently installed version reports a null marker.
+- For npm, use the selected release’s `packageRequiresNode`. OpenSpec 1.16.0 through 2.0.0 require Node `>=22.12.0`. Supported OpenSpec releases from 2.1.0 require Node `>=22.20.0`. If the runtime is too old, offer a compatible npm release, an upgrade to the target release’s Node floor, or the standalone binary channel. Apply the target floor when recommending an update even if the currently installed version reports a null marker.
 - `versionOutdated` compares the installed version to `latestReviewedVersion`. A newer compatible CLI also reports `false`. Report the reviewed version separately.
 - When `versionOutdated: null`, do not invent a freshness verdict; follow the missing, unsupported, or version-detection guidance below.
 - If the OpenSpec CLI is missing or unsupported, continue bootstrap with `canValidate: false` and `canArchive: false`.
 - Missing or unsupported OpenSpec CLI is a degraded capability state, not a bootstrap failure.
-- If `reason` is `unsupported-version`, recommend installing or updating OpenSpec CLI to `>=1.3.1 <2.2.0`.
+- If `reason` is `unsupported-version`, recommend installing or updating OpenSpec CLI to `>=1.3.1 <2.3.1`.
 - If `reason` is `unsupported-node`, recommend using Node `>=20.19.0` for OpenSpec validation/archive.
 - If `scripts/openspec-runner.mjs` is missing, report that capability detection is unavailable and continue with degraded capability values.
 

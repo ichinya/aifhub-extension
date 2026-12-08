@@ -119,7 +119,7 @@ function missingCliDetection() {
     canValidate: false,
     canArchive: false,
     version: null,
-    supportedRange: '>=1.3.1 <2.2.0',
+    supportedRange: '>=1.3.1 <2.3.1',
     versionSupported: false,
     requiresNode: '>=20.19.0',
     nodeVersion: '20.19.0',
