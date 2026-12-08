@@ -4,7 +4,7 @@ import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-export const OPENSPEC_SUPPORTED_RANGE = '>=1.3.1 <2.2.0';
+export const OPENSPEC_SUPPORTED_RANGE = '>=1.3.1 <2.3.1';
 export const OPENSPEC_NODE_RANGE = '>=20.19.0';
 export const OPENSPEC_LATEST_REVIEWED_VERSION = '1.17.0';
 // npm-channel engine floor introduced by upstream OpenSpec 1.16.0. Diagnostics-only:
@@ -15,7 +15,7 @@ export const OPENSPEC_PACKAGE_NODE_SINCE = '1.16.0';
 
 const execFileAsync = promisify(execFileCallback);
 const OPENSPEC_MIN_VERSION = '1.3.1';
-const OPENSPEC_MAX_VERSION = '2.2.0';
+const OPENSPEC_MAX_VERSION = '2.3.1';
 const NODE_MIN_VERSION = '20.19.0';
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 const WINDOWS_SCRIPT_EXTENSIONS = ['.cmd', '.bat'];
