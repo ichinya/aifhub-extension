@@ -66,7 +66,7 @@ export async function storeFor(rootDir = process.cwd()) {
     return current;
   }
   // Bind content and mode to one open file, then revalidate its pathname.
-  async function readLeaf(relative) {
+  async function readLeaf(relative, { hashLarge = false } = {}) {
     const ancestors = [], filename = await target(relative, false, ancestors);
     async function revalidate() {
       const current = [], checked = await target(relative, false, current);
@@ -77,29 +77,38 @@ export async function storeFor(rootDir = process.cwd()) {
     try { file = await open(filename, 'r'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
     try {
       const before = await file.stat({ bigint: true });
-      requireValue(before.isFile() && before.nlink === 1n && before.size <= BigInt(LIMIT), 'unsupported-file');
+      const large = before.size > BigInt(LIMIT);
+      requireValue(before.isFile() && before.nlink === 1n && (!large || hashLarge), 'unsupported-file');
       const matches = info => info.isFile() && !info.isSymbolicLink() && info.nlink === 1n
         && info.dev === before.dev && info.ino === before.ino;
       // Node can expose an NTFS file ID with its high bit set as a negative bigint.
       requireValue(typeof before.dev === 'bigint' && typeof before.ino === 'bigint' && before.ino !== 0n, 'unsupported-file-identity');
       const opened = await lstat(filename, { bigint: true }).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
       requireValue(opened && matches(opened), 'file-changed', true);
-      const buffer = Buffer.alloc(Number(before.size) + 1);
-      let length = 0;
-      while (length < buffer.length) {
-        const { bytesRead } = await file.read(buffer, length, buffer.length - length, null);
+      // Snapshot large files without buffering their full contents. Read at most
+      // the original size plus one byte so concurrent growth cannot extend the read.
+      const hash = large ? createHash('sha256') : null;
+      const readLimit = before.size + 1n;
+      const buffer = Buffer.alloc(large ? 256 * 1024 : Number(readLimit));
+      let length = 0n;
+      while (length < readLimit) {
+        const offset = large ? 0 : Number(length);
+        const remaining = readLimit - length;
+        const count = remaining < BigInt(buffer.length) ? Number(remaining) : buffer.length;
+        const { bytesRead } = await file.read(buffer, offset, count, null);
         if (bytesRead === 0) break;
-        length += bytesRead;
+        if (hash) hash.update(buffer.subarray(0, bytesRead));
+        length += BigInt(bytesRead);
       }
-      const data = buffer.subarray(0, length);
       const after = await file.stat({ bigint: true });
       requireValue(after.isFile() && after.nlink === 1n && before.dev === after.dev && before.ino === after.ino
-        && BigInt(length) === before.size && before.size === after.size && before.mtimeNs === after.mtimeNs
+        && length === before.size && before.size === after.size && before.mtimeNs === after.mtimeNs
         && before.ctimeNs === after.ctimeNs && before.mode === after.mode, 'file-changed', true);
       const named = await lstat(await revalidate(), { bigint: true }).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
       requireValue(named && matches(named) && named.size === after.size && named.mode === after.mode
         && named.mtimeNs === after.mtimeNs && named.ctimeNs === after.ctimeNs, 'file-changed', true);
-      return { data, mode: Number(before.mode & 0o111n), permissions: Number(before.mode & 0o777n) };
+      const content = hash ? { sha256: hash.digest('hex') } : { data: buffer.subarray(0, Number(length)) };
+      return { ...content, mode: Number(before.mode & 0o111n), permissions: Number(before.mode & 0o777n) };
     } finally { await file.close(); }
   }
   async function bytes(relative) { return (await readLeaf(relative))?.data ?? null; }
@@ -265,8 +274,8 @@ export async function worktree(store, scopes = [], projections = {}) {
   for (const name of [...names].sort()) {
     // Runtime state and evidence have separate identities. Canonical OpenSpec stays in the snapshot.
     if (name.toLowerCase().startsWith('.ai-factory/')) continue;
-    const leaf = await store.readLeaf(name);
-    files[name] = leaf === null ? null : digest({ content: Object.hasOwn(projections, name) ? projections[name] : digest(leaf.data), executable: leaf.mode });
+    const leaf = await store.readLeaf(name, { hashLarge: true });
+    files[name] = leaf === null ? null : digest({ content: Object.hasOwn(projections, name) ? projections[name] : (leaf.sha256 ?? digest(leaf.data)), executable: leaf.mode });
   }
   // Do not publish a mixture if Git metadata changes while leaf files are read.
   for (const { prefix, info, trustedAdmins } of repositories) {
