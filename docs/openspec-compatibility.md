@@ -20,7 +20,7 @@ AI Factory = execution runtime
 | Capability | Requirement |
 |---|---|
 | AI Factory extension install/use | `ai-factory >=2.11.0 <3.0.0` |
-| OpenSpec-native validation/archive | OpenSpec CLI `>=1.3.1 <2.3.1` |
+| OpenSpec-native validation/archive | OpenSpec CLI `>=1.3.1 <2.4.2` |
 | OpenSpec CLI runtime | Node `>=20.19.0` |
 | OpenSpec skills/commands | Not installed by this extension |
 
@@ -30,13 +30,13 @@ AI Factory-only workflows follow AI Factory's runtime support. OpenSpec validati
 
 The adapter accepts stable versions in the supported range above. On Windows with Node 24.13.0 we ran the exact npm releases 2.0.0, 2.1.0 and 2.1.1 against separate disposable copies of the fixture change. Strict validation returned a valid item and JSON status identified the change. Archive with `--yes --no-color` moved the active change into the dated archive and applied its added requirement to the canonical spec while preserving the original requirement. The canonical spec contained a Purpose and a valid existing scenario. With a missing Purpose, 2.0.0 refused archive before writing the delta.
 
-We also tested OpenSpec 2.2.0 and 2.3.0 on Windows with strict validation and archiving, including refusal to archive an invalid change.
+We also tested OpenSpec 2.2.0, 2.3.0, 2.4.0, and 2.4.1 on Windows with strict validation and archiving, including refusal to archive an invalid change.
 
 The reviewed baseline is 1.17.0. `versionOutdated` reports whether a compatible CLI is older than that baseline. A newer measured release reports `false` too.
 
 ## OpenSpec 1.17.0 Reviewed Baseline
 
-AIFHub metadata records OpenSpec `1.17.0` as the latest reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.3.1` and the runner Node floor `>=20.19.0`. The cumulative review covers 1.16.0, 1.16.1 and 1.17.0 (compare `v1.15.0...v1.17.0`: 32 commits, 280 files); 1.16.0 and 1.16.1 are cumulative source custody checkpoints whose replay fixtures target 1.17.0 (the full live replay run stays NOTRUN until the orchestrator receipt), so the exact npm executable matrix binds 1.17.0 only.
+AIFHub metadata records OpenSpec `1.17.0` as the latest reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.4.2` and the runner Node floor `>=20.19.0`. The cumulative review covers 1.16.0, 1.16.1 and 1.17.0 (compare `v1.15.0...v1.17.0`: 32 commits, 280 files); 1.16.0 and 1.16.1 are cumulative source custody checkpoints whose replay fixtures target 1.17.0 (the full live replay run stays NOTRUN until the orchestrator receipt), so the exact npm executable matrix binds 1.17.0 only.
 
 The npm delivery channel requires Node `>=22.12.0` for OpenSpec 1.16.0 through 2.0.0 and `>=22.20.0` for supported releases from 2.1.0 while the runner remains an `.mjs` process on Node `>=20.19.0`; on Node 20-21 hosts the compatible choices are the standalone binary channel (its own custody chain, outside the npm matrix) or staying on the compatible npm `1.15.x` line. Detection reports the npm engines as diagnostics-only `packageRequiresNode`/`packageNodeSupported` derived from the CLI version, without changing `errors[]`, `reason`, capabilities or `versionOutdated`. The marker fields are deliberately not mirrored into advisory warnings or readiness checks — read them directly from the detection result or the mode-status summary; see [the freshness guidance](#version-freshness-in-aif-analyze).
 
@@ -48,7 +48,7 @@ The [1.17.0 audit](openspec-1.17.0-audit.md) records the three independent Git/n
 
 ## OpenSpec 1.15.0 Reviewed Baseline
 
-AIFHub metadata records OpenSpec `1.15.0` as the previous reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.3.1`.
+AIFHub metadata records OpenSpec `1.15.0` as the previous reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.4.2`.
 
 - Baseline `1.3.1` is the first supported and reviewed release.
 - Reviewed stable releases: `1.3.1`, `1.4.0`, `1.4.1`, `1.5.0`, `1.6.0`, `1.7.0`, `1.8.0`, `1.9.0`, `1.10.0`, `1.11.0`, `1.12.0`, `1.13.0`, `1.13.1`, `1.13.2`, `1.14.0`, `1.14.1`, `1.14.2`, `1.14.3`, `1.15.0`, `1.16.0`, `1.16.1`, `1.17.0`.
@@ -755,7 +755,7 @@ openspec:
   canValidate: boolean
   canArchive: boolean
   version: string | null
-  supportedRange: ">=1.3.1 <2.3.1"
+  supportedRange: ">=1.3.1 <2.4.2"
   latestReviewedVersion: "1.17.0"
   versionOutdated: boolean | null
   requiresNode: ">=20.19.0"
@@ -802,7 +802,7 @@ Filesystem-based artifact discovery, planning, and context loading continue with
 
 When Node is below `>=20.19.0`, the CLI is treated as unavailable for validate/archive capabilities even if an `openspec` command exists.
 
-When `detectOpenSpec()` reports `reason: unsupported-version`, update or reinstall OpenSpec CLI to `>=1.3.1 <2.3.1`. This remains degraded capability for bootstrap and planning unless a command-specific policy requires CLI availability.
+When `detectOpenSpec()` reports `reason: unsupported-version`, update or reinstall OpenSpec CLI to `>=1.3.1 <2.4.2`. This remains degraded capability for bootstrap and planning unless a command-specific policy requires CLI availability.
 
 ## Prompt Assets and Runtime Integration
 

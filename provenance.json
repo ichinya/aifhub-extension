@@ -1,6 +1,6 @@
 {
   "version": "1.8.3",
-  "released_at": "2026-12-08T09:23:09.387Z",
+  "released_at": "2026-12-14T15:54:10.994Z",
   "files": [
     {
       "path": "scripts/workflow-state-store.mjs",
