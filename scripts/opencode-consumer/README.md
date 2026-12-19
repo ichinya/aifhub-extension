@@ -1,12 +1,13 @@
-# Smoke установки AIFHub для OpenCode
+# Consumer-smoke стенд AIFHub для OpenCode
 
-`--case install` воспроизводит штатную установку AIFHub 1.8.3 из ревизии
-`4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541` через AI Factory 2.23.0.
-Для OpenCode 1.19.6 и 2.4.5 smoke создаёт отдельные временные Git-проекты.
-В каждом проверяет версию CLI, фактические каталоги профиля до и после
-установки, отсутствие файлов авторизации, проектный `opencode.json` и
-регистрацию расширения. Установленный `extension.json` побайтово сверяется
-с манифестом из проверенного архива. [Исходный протокол #208](https://github.com/ichinya/aifhub-extension/issues/208#issuecomment-7460102243)
+`scripts/opencode-consumer/smoke.py` воспроизводит штатную установку и проверяет
+поверхности AIFHub `1.8.3` из ревизии `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`
+через AI Factory `2.23.0` в OpenCode `1.19.6` (V1) и `2.4.5` (V2) на Windows x64.
+Для каждой версии и сценария создаются отдельные временные Git-проекты.
+Проверяются версии CLI, фактические каталоги профиля до и после установки,
+отсутствие файлов авторизации, проектный `opencode.json`, регистрация расширения
+и побайтовая сверка `extension.json` с архивом из проверенной ревизии.
+[Исходный протокол #208](https://github.com/ichinya/aifhub-extension/issues/208#issuecomment-7460102243)
 
 ## Входы
 
@@ -20,7 +21,17 @@ OpenCode нужен EXE из `opencode-windows-x64.zip`. Для V2 сохран�
 | `OPENCODE_V2_EXE` | Извлечённый `opencode.exe` версии 2.4.5 |
 | `OPENCODE_V2_ZIP` | Исходный release ZIP версии 2.4.5. По умолчанию используется `opencode-windows-x64.zip` рядом с V2 EXE |
 | `AIF_FACTORY_ROOT` | Корень установленного npm-пакета `ai-factory@2.23.0` с `package.json`, `bin/ai-factory.js` и его npm-зависимостями во вложенном `node_modules` |
-| `AIF_SMOKE_RESULTS` | Родительский каталог результатов вне checkout |
+| `AIF_SMOKE_RESULTS` | Для `smoke.py`: родительский каталог результатов вне checkout. Для `evidence.py --check-matrix`: каталог конкретного запуска `run-*` с файлом `result.json` |
+| `AIF_SMOKE_RESULT_SHA256` | Опционально для `evidence.py --check-matrix` (значение по умолчанию для `--expected-sha256`): ожидаемый SHA-256 файла `result.json`, переданный Verify |
+| `LOG_LEVEL` | Опционально для `smoke.py`: уровень логирования (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`; по умолчанию `INFO`) |
+
+Внутри изолированных прогонов стенд сам выставляет эфемерные переменные
+`OPENCODE_SERVER_PASSWORD`, `OPENCODE_PASSWORD` (пароль loopback-сервера V2,
+никогда не записывается в отчёт) и `AIF_FAKE_LSP_MARKER` (служебный маркер
+запуска `fake-lsp.mjs`). При снятии отпечатков пользовательского состояния
+`smoke.py` также только читает (без изменения) существующие переопределения
+хоста `OPENCODE_TEST_HOME`, `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG`,
+`OPENCODE_TUI_CONFIG` и `OPENCODE_DB`.
 
 Запускайте из корня репозитория. Убедитесь, что `python --version` находит
 Python в текущем PowerShell. Если Python уже установлен, добавьте каталог
@@ -36,6 +47,46 @@ $env:OPENCODE_V2_ZIP = 'C:\smoke-inputs\2.4.5\opencode-windows-x64.zip'
 $env:AIF_FACTORY_ROOT = 'C:\smoke-inputs\npm\node_modules\ai-factory'
 $env:AIF_SMOKE_RESULTS = 'C:\smoke-results\opencode-consumer'
 python scripts/opencode-consumer/smoke.py --case install
+```
+
+### Режимы CLI и проверка матрицы
+
+- `smoke.py --case <list|all>` принимает `all` либо список шагов через запятую
+  из `install`, `discovery`, `session`, `permissions`, `lsp`, `gates`:
+  - `install` — штатная установка V1/V2, проверка pins, путей и отсутствия auth.
+  - `discovery` — 4 проекта (`v1_generated`, `v2_generated`, `v2_legacy_rules`,
+    `v2_native_equivalent`), 37 skills, 13 вставок, 29 модулей,
+    `aifhub-plan-context task`, MCP `connected` и сохранность байтов конфига.
+  - `session` — 3 проекта V2 (`AGENTS.md`, `CLAUDE.md`, контроль), проверка
+    происхождения инструкций, сквозного вызова MCP `providers_status` через
+    stdio-наблюдатель и 3 негативных проверок верификатора.
+  - `permissions` — 5 сценариев V2 (`legacy`, два порядка `native`, два
+    сценария `mixed`, включая `ask` и проверку целостности файлов/сессий).
+  - `lsp` — контрольный запуск детерминированного `fake-lsp.mjs` (`1.0.0`) и
+    проверка LSP-поверхности OpenCode V2 (API, каталог, Code Mode `search`,
+    чтение `sample.fakelsp`).
+  - `gates` — 7 проверок `aifhub-qa-manifest` / `aifhub-done-readiness` на
+    копиях `test/fixtures/openspec-valid-change/`, включая изоляцию провайдера V2.
+  - `all` — полный последовательный прогон всех 6 шагов в один `run-*/result.json`
+    (`case: "all"`, `completedSteps`).
+- Проверка матрицы совместимости по одному полному запуску (`AIF_SMOKE_RESULTS`
+  указывает на сам каталог `run-*`):
+
+```powershell
+$env:AIF_SMOKE_RESULTS = 'C:\smoke-results\opencode-consumer\run-<id>'
+$env:AIF_SMOKE_RESULT_SHA256 = '<sha256-of-result-json>'
+python -B scripts/opencode-consumer/evidence.py --check-matrix
+```
+
+  Опции `evidence.py`: `--check-matrix` (обязателен), `--matrix <path>`
+  (по умолчанию `docs/opencode-consumer-compatibility.md`), `--pins <path>`
+  (по умолчанию `scripts/opencode-consumer/pins.json`), `--expected-sha256 <hex>`
+  (переопределяет `AIF_SMOKE_RESULT_SHA256`).
+- Автономные unit-тесты (без бинарников OpenCode, покрывают `smoke.py` и
+  `evidence.py`):
+
+```powershell
+python -B -m unittest discover -s scripts/opencode-consumer -p "test_*.py" -v
 ```
 
 Для подробных сообщений о шагах задайте `LOG_LEVEL=DEBUG`. Каждый запуск

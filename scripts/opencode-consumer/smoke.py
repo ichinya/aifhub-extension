@@ -609,9 +609,14 @@ def main():
     parser.add_argument("--case", required=True)
     args = parser.parse_args()
     valid_cases = {"install", "discovery", "session", "permissions", "lsp", "gates"}
-    requested = [part.strip() for part in args.case.split(",") if part.strip()]
-    if not requested or any(part not in valid_cases for part in requested):
-        parser.error(f"invalid --case value: {args.case!r} (expected comma-separated: {', '.join(sorted(valid_cases))})")
+    all_steps = ["install", "discovery", "session", "permissions", "lsp", "gates"]
+    raw_requested = [part.strip() for part in args.case.split(",") if part.strip()]
+    if raw_requested == ["all"]:
+        requested = all_steps
+    elif not raw_requested or any(part not in valid_cases for part in raw_requested):
+        parser.error(f"invalid --case value: {args.case!r} (expected all or comma-separated: {', '.join(sorted(valid_cases))})")
+    else:
+        requested = raw_requested
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     result = {"case": args.case, "status": "fail", "phase": "preflight",
               "sha256": {}, "cases": {}}
@@ -634,9 +639,11 @@ def main():
         first_error = None
         all_temp_removed = None
         all_user_unchanged = None
+        completed_steps = []
         for step_name in requested:
             step_temp_removed = None
             step_user_files = None
+            step_failed = False
             try:
                 if step_name == "install":
                     install(pins, result, destination)
@@ -656,8 +663,11 @@ def main():
                     import gates
                     gates.run_gates(pins, result, destination)
             except (SmokeError, OSError, ValueError, KeyError, TypeError, shutil.Error, tarfile.TarError) as error:
+                step_failed = True
                 if first_error is None:
                     first_error = error
+            if not step_failed:
+                completed_steps.append(step_name)
             if "temporaryRootRemoved" in result:
                 step_temp_removed = result["temporaryRootRemoved"]
                 all_temp_removed = step_temp_removed if all_temp_removed is None else (all_temp_removed and step_temp_removed)
@@ -665,12 +675,15 @@ def main():
                 step_user_files = result["userFiles"]
                 step_ok = all(group["unchanged"] for group in step_user_files.values())
                 all_user_unchanged = step_ok if all_user_unchanged is None else (all_user_unchanged and step_ok)
+        result["completedSteps"] = completed_steps
         if all_temp_removed is not None:
             result["temporaryRootRemoved"] = all_temp_removed
         if all_user_unchanged is not None and not all_user_unchanged:
             result["userFilesChangedInEarlierStep"] = True
         if first_error is not None:
             raise first_error
+        require(all_temp_removed is True, "temporary root cleanup failed")
+        require(all_user_unchanged is True, "user files changed during smoke run")
         result.update(status="pass", phase="complete")
     except (SmokeError, OSError, ValueError, KeyError, TypeError, shutil.Error, tarfile.TarError) as error:
         result["error"] = sanitized_error(error)
