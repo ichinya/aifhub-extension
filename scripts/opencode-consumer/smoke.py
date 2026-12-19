@@ -606,7 +606,7 @@ def install(pins, result, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", required=True, choices=["install"])
+    parser.add_argument("--case", required=True, choices=["install", "discovery", "session"])
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     result = {"case": args.case, "status": "fail", "phase": "preflight",
@@ -627,7 +627,14 @@ def main():
         LOG.debug("[FIX] log level configured level=%s", level_name)
         pins = json_file(PIN_FILE)
         require(pins["platform"] == "windows-x64", "pin platform mismatch")
-        install(pins, result, destination)
+        if args.case == "install":
+            install(pins, result, destination)
+        elif args.case == "discovery":
+            import discovery
+            discovery.run_discovery(pins, result, destination)
+        elif args.case == "session":
+            import session
+            session.run_session(pins, result, destination)
         result.update(status="pass", phase="complete")
     except (SmokeError, OSError, ValueError, KeyError, TypeError, shutil.Error, tarfile.TarError) as error:
         result["error"] = sanitized_error(error)
