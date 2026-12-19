@@ -606,8 +606,12 @@ def install(pins, result, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", required=True, choices=["install", "discovery", "session"])
+    parser.add_argument("--case", required=True)
     args = parser.parse_args()
+    valid_cases = {"install", "discovery", "session", "permissions", "lsp", "gates"}
+    requested = [part.strip() for part in args.case.split(",") if part.strip()]
+    if not requested or any(part not in valid_cases for part in requested):
+        parser.error(f"invalid --case value: {args.case!r} (expected comma-separated: {', '.join(sorted(valid_cases))})")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     result = {"case": args.case, "status": "fail", "phase": "preflight",
               "sha256": {}, "cases": {}}
@@ -627,14 +631,46 @@ def main():
         LOG.debug("[FIX] log level configured level=%s", level_name)
         pins = json_file(PIN_FILE)
         require(pins["platform"] == "windows-x64", "pin platform mismatch")
-        if args.case == "install":
-            install(pins, result, destination)
-        elif args.case == "discovery":
-            import discovery
-            discovery.run_discovery(pins, result, destination)
-        elif args.case == "session":
-            import session
-            session.run_session(pins, result, destination)
+        first_error = None
+        all_temp_removed = None
+        all_user_unchanged = None
+        for step_name in requested:
+            step_temp_removed = None
+            step_user_files = None
+            try:
+                if step_name == "install":
+                    install(pins, result, destination)
+                elif step_name == "discovery":
+                    import discovery
+                    discovery.run_discovery(pins, result, destination)
+                elif step_name == "session":
+                    import session
+                    session.run_session(pins, result, destination)
+                elif step_name == "permissions":
+                    import permissions
+                    permissions.run_permissions(pins, result, destination)
+                elif step_name == "lsp":
+                    import lsp
+                    lsp.run_lsp(pins, result, destination)
+                elif step_name == "gates":
+                    import gates
+                    gates.run_gates(pins, result, destination)
+            except (SmokeError, OSError, ValueError, KeyError, TypeError, shutil.Error, tarfile.TarError) as error:
+                if first_error is None:
+                    first_error = error
+            if "temporaryRootRemoved" in result:
+                step_temp_removed = result["temporaryRootRemoved"]
+                all_temp_removed = step_temp_removed if all_temp_removed is None else (all_temp_removed and step_temp_removed)
+            if "userFiles" in result:
+                step_user_files = result["userFiles"]
+                step_ok = all(group["unchanged"] for group in step_user_files.values())
+                all_user_unchanged = step_ok if all_user_unchanged is None else (all_user_unchanged and step_ok)
+        if all_temp_removed is not None:
+            result["temporaryRootRemoved"] = all_temp_removed
+        if all_user_unchanged is not None and not all_user_unchanged:
+            result["userFilesChangedInEarlierStep"] = True
+        if first_error is not None:
+            raise first_error
         result.update(status="pass", phase="complete")
     except (SmokeError, OSError, ValueError, KeyError, TypeError, shutil.Error, tarfile.TarError) as error:
         result["error"] = sanitized_error(error)
@@ -654,4 +690,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import smoke as _smoke
+    sys.exit(_smoke.main())

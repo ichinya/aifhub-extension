@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runProviders } from './aifhub-providers.mjs';
 import { runProviderProcess } from './provider-process.mjs';
+import { prepareQaManifest, publishQaManifest, recordQaResult } from './qa-manifest.mjs';
 
 import {
   buildOpenSpecDoneReadiness,
@@ -801,5 +802,146 @@ describe('OpenSpec done readiness gate', () => {
     assert.equal(readiness.status, 'fail');
     assert.equal(readiness.checks.openspec_validate, 'fail');
     assert.equal(readiness.diagnostics.some((diagnostic) => diagnostic.code === 'openspec-cli-required-for-done'), true);
+  });
+
+  it('blocks independently on missing or stale verify and rules evidence', async () => {
+    const verifyMd = `# Verify: add-oauth\n\nVerdict: PASS\nCode verification: PASS\n\n${renderGateResultBlock(createGateResult({ gate: 'verify', status: 'pass', blockers: [] }))}\n`;
+    const rulesMd = `# Rules Gate\n\n${renderGateResultBlock(createGateResult({ gate: 'rules', status: 'pass', blockers: [] }))}\n`;
+
+    const missingBothRoot = await createTempRoot();
+    await createOpenSpecChange(missingBothRoot);
+    const missingBoth = await buildOpenSpecDoneReadiness({
+      rootDir: missingBothRoot,
+      changeId: 'add-oauth',
+      ...passingOptions({
+        readLatestVerificationEvidence: async () => verificationEvidence({ verifyExists: false }),
+        readOpenSpecRulesGateEvidence: async () => missingRulesGateEvidence()
+      })
+    });
+    assert.equal(missingBoth.blocking, true);
+    assert.equal(missingBoth.checks.verify_gate, 'fail');
+    assert.equal(missingBoth.checks.rules_gate, 'fail');
+
+    const missingVerify = await buildOpenSpecDoneReadiness({
+      rootDir: missingBothRoot,
+      changeId: 'add-oauth',
+      ...passingOptions({
+        readLatestVerificationEvidence: async () => verificationEvidence({ verifyExists: false }),
+        readOpenSpecRulesGateEvidence: async () => rulesGateEvidence('pass')
+      })
+    });
+    assert.equal(missingVerify.blocking, true);
+    assert.equal(missingVerify.checks.verify_gate, 'fail');
+    assert.equal(missingVerify.checks.rules_gate, 'pass');
+
+    const missingRules = await buildOpenSpecDoneReadiness({
+      rootDir: missingBothRoot,
+      changeId: 'add-oauth',
+      ...passingOptions({
+        readLatestVerificationEvidence: async () => verificationEvidence(),
+        readOpenSpecRulesGateEvidence: async () => missingRulesGateEvidence()
+      })
+    });
+    assert.equal(missingRules.blocking, true);
+    assert.equal(missingRules.checks.verify_gate, 'pass');
+    assert.equal(missingRules.checks.rules_gate, 'fail');
+
+    const qaConfig = {
+      stage: 'done',
+      scope: ['openspec/changes/add-oauth', 'toolchain.json'],
+      policyInputs: [],
+      moduleInputs: [],
+      checks: [
+        {
+          id: 'verify-check',
+          gate: 'verify',
+          profile: 'declared.v1',
+          dependencies_complete: true,
+          inputs: ['openspec/changes/add-oauth'],
+          command: { argv: ['node', '-e', 'process.exit(0)'], cwd: '.' },
+          toolchain: [{ name: 'fixture', path: 'toolchain.json' }]
+        },
+        {
+          id: 'rules-check',
+          gate: 'rules',
+          profile: 'declared.v1',
+          dependencies_complete: true,
+          inputs: ['openspec/changes/add-oauth'],
+          command: { argv: ['node', '-e', 'process.exit(0)'], cwd: '.' },
+          toolchain: [{ name: 'fixture', path: 'toolchain.json' }]
+        }
+      ]
+    };
+
+    async function runStaleScenario(refreshIds) {
+      const rootDir = await createTempRoot();
+      await createOpenSpecChange(rootDir);
+      await writeFixture(rootDir, '.ai-factory/config.yaml', 'aifhub:\n  tools:\n    openspec: true\n');
+      await writeFixture(rootDir, '.ai-factory/RULES.md', '# Rules\n');
+      await writeFixture(rootDir, '.ai-factory/rules/generated/openspec-base.md', '# Generated\n');
+      await writeFixture(rootDir, 'toolchain.json', '{"fixture":1}\n');
+      await writeFixture(rootDir, '.gitignore', '.ai-factory/qa/\n.ai-factory/state/\n');
+      await writeFixture(rootDir, '.ai-factory/qa/.gitignore', '*\n!.gitignore\n');
+      await writeFixture(rootDir, '.ai-factory/state/.gitignore', '*\n!.gitignore\n');
+      for (const args of [['init', '-q'], ['add', '--force', '.'],
+        ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base']]) {
+        assert.equal((await runProviderProcess('git', args, { cwd: rootDir })).exitCode, 0);
+      }
+      await writeFixture(rootDir, '.ai-factory/qa/add-oauth/coverage.json', JSON.stringify(coverageEvidence().coverage, null, 2));
+      const prep1 = await prepareQaManifest({ rootDir, changeId: 'add-oauth', waveId: 'w1', ...qaConfig });
+      assert.equal(prep1.ok, true, JSON.stringify(prep1));
+      const rV1 = await recordQaResult({ rootDir, changeId: 'add-oauth', gate: 'verify', checkId: 'verify-check', resultId: 'r-verify-1', markdown: verifyMd });
+      const rR1 = await recordQaResult({ rootDir, changeId: 'add-oauth', gate: 'rules', checkId: 'rules-check', resultId: 'r-rules-1', markdown: rulesMd });
+      assert.equal(rV1.ok, true, JSON.stringify(rV1));
+      assert.equal(rR1.ok, true, JSON.stringify(rR1));
+      const pub1 = await publishQaManifest({ rootDir, changeId: 'add-oauth', expectedPublication: null });
+      assert.equal(pub1.committed, true, JSON.stringify(pub1));
+
+      await writeFixture(rootDir, 'openspec/changes/add-oauth/proposal.md', '# Proposal\n\nUpdated.\n');
+      for (const args of [['add', '--force', '.'],
+        ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'update']]) {
+        assert.equal((await runProviderProcess('git', args, { cwd: rootDir })).exitCode, 0);
+      }
+      const prep2 = await prepareQaManifest({ rootDir, changeId: 'add-oauth', waveId: 'w2', ...qaConfig });
+      assert.equal(prep2.ok, true, JSON.stringify(prep2));
+      for (const checkId of refreshIds) {
+        const isVerify = checkId === 'verify-check';
+        const rec = await recordQaResult({
+          rootDir,
+          changeId: 'add-oauth',
+          gate: isVerify ? 'verify' : 'rules',
+          checkId,
+          resultId: isVerify ? 'r-verify-2' : 'r-rules-2',
+          supersedes: isVerify ? 'r-verify-1' : 'r-rules-1',
+          markdown: isVerify ? verifyMd : rulesMd
+        });
+        assert.equal(rec.ok, true, JSON.stringify(rec));
+      }
+      const pub2 = await publishQaManifest({ rootDir, changeId: 'add-oauth', expectedPublication: pub1.publication_id });
+      const readiness = await buildOpenSpecDoneReadiness({ rootDir, changeId: 'add-oauth', ...passingOptions() });
+      return { pub2, readiness };
+    }
+
+    const staleVerify = await runStaleScenario(['rules-check']);
+    assert.equal(staleVerify.pub2.accepted, false);
+    assert.equal(staleVerify.pub2.state, 'stale');
+    assert.deepEqual(staleVerify.pub2.affected_checks, ['verify-check']);
+    assert.equal(staleVerify.readiness.blocking, true);
+    assert.equal(staleVerify.readiness.checks.qa_manifest, 'fail');
+
+    const staleRules = await runStaleScenario(['verify-check']);
+    assert.equal(staleRules.pub2.accepted, false);
+    assert.equal(staleRules.pub2.state, 'stale');
+    assert.deepEqual(staleRules.pub2.affected_checks, ['rules-check']);
+    assert.equal(staleRules.readiness.blocking, true);
+    assert.equal(staleRules.readiness.checks.qa_manifest, 'fail');
+
+    const refreshedBoth = await runStaleScenario(['verify-check', 'rules-check']);
+    assert.equal(refreshedBoth.pub2.committed, true);
+    assert.equal(refreshedBoth.pub2.accepted, true);
+    assert.equal(refreshedBoth.readiness.blocking, false, JSON.stringify(refreshedBoth.readiness));
+    assert.equal(refreshedBoth.readiness.checks.verify_gate, 'pass');
+    assert.equal(refreshedBoth.readiness.checks.rules_gate, 'pass');
+    assert.equal(refreshedBoth.readiness.checks.qa_manifest, 'pass');
   });
 });
