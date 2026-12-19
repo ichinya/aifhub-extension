@@ -1,0 +1,28 @@
+{
+  "platform": "windows-x64",
+  "aiFactory": {
+    "version": "2.23.0",
+    "launcherSha256": "cb043a1d06a593c4566c0f4b3f50212913793d37f9e56be91847522db8c94bb8",
+    "packageTreeSha256": "dc82631c929822aa65f6a0076a178b3d44fb41d4e32400a52e8d08e0bfea668a",
+    "npmTarballSha256": "26735aae0510247c91a3ff1f6701077172a78a40491a704bfc74f4e50d472d9e",
+    "npmTarballUrl": "https://registry.npmjs.org/ai-factory/-/ai-factory-2.23.0.tgz"
+  },
+  "aifhub": {
+    "version": "1.8.3",
+    "revision": "4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541",
+    "gitArchiveTarSha256": "c7be9dbda3f3408aa9abe0106018615434cb9c400fab36c46911daf4a8abc123"
+  },
+  "opencode": {
+    "v1": {
+      "version": "1.19.6",
+      "exeSha256": "9a735720499bfaed8fc62db6f45123aebff929f33af885038068e8068da51cf5",
+      "releaseUrl": "https://github.com/anomalyco/opencode/releases/tag/v1.19.6"
+    },
+    "v2": {
+      "version": "2.4.5",
+      "exeSha256": "860f7170dc786f96d56538b6983da4fd1c5b52bece8e2ecc302a5fd94760d3c6",
+      "releaseZipSha256": "81c16317fe4edc8cdc550219b059cf57baa585bbf63c0233700add9eefe04c20",
+      "releaseUrl": "https://github.com/anomalyco/opencode/releases/tag/v2.4.5"
+    }
+  }
+}
