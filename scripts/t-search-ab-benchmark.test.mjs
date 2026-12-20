@@ -24,7 +24,6 @@ import {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CATALOG = path.join(REPO_ROOT, 'docs', 'memory-tools-research', 't-search-ab-scenarios.json');
 const FIXTURE = path.join(REPO_ROOT, 'test', 'fixtures', 't-search-evaluation', 'project');
-const ADAPTER = path.join(REPO_ROOT, 'scripts', 't-search-ab-adapter.py');
 const NO_MATCH_RG_COMMAND_RUNNER = async () => ({
   exitCode: 1,
   stdout: '',
@@ -209,19 +208,7 @@ describe('T-Search candidate output boundary', () => {
     }), /escaped the bounded corpus/);
   });
 
-  it('pins harness source digests and never serializes the complete RetrievalResult', async () => {
-    const adapter = await readFile(ADAPTER, 'utf8');
-    assert.match(adapter, new RegExp(T_SEARCH_HARNESS_REVISION));
-    assert.match(adapter, /EXPECTED_HARNESS_FILES/);
-    assert.match(adapter, /EXPECTED_HARNESS_TREE_DIGEST/);
-    assert.match(adapter, /"\.php"/);
-    assert.match(adapter, /"\.vue"/);
-    assert.match(adapter, /"storage"/);
-    assert.match(adapter, /"bootstrap\/cache"/);
-    assert.doesNotMatch(adapter, /result\.to_dict\s*\(/);
-    assert.match(adapter, /privacy_passed = not contains_private_material/);
-    assert.match(adapter, /endpoint_not_loopback_http/);
-    assert.match(adapter, /endpoint_model_identity_mismatch/);
+  it('pins bounded runner guards in t-search-ab-benchmark.mjs', async () => {
     const runner = await readFile(path.join(REPO_ROOT, 'scripts', 't-search-ab-benchmark.mjs'), 'utf8');
     assert.match(runner, /taskkill\.exe/);
     assert.match(runner, /process\.kill\(-child\.pid, 'SIGKILL'\)/);

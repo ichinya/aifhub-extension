@@ -9,6 +9,9 @@
 ### Добавлено
 - Consumer-smoke стенд и матрица совместимости OpenCode V1 `1.19.6` / V2 `2.4.5` для неизменённой поставки AIFHub `1.8.3` (`4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`) и AI Factory `2.23.0` на Windows x64 (#208): `scripts/opencode-consumer/` на чистом ESM Node.js 18+ (`smoke.mjs` с режимами `install`, `discovery`, `session`, `permissions`, `lsp`, `gates`, `all`, `discovery.mjs`, `local-provider.mjs`, `session.mjs`, `permissions.mjs`, `lsp.mjs`, `gates.mjs`, `evidence.mjs --check-matrix`, автономные unit-тесты `smoke.test.mjs` и `evidence.test.mjs`), тест независимой блокировки отсутствующих/устаревших `verify` и `rules` в `scripts/openspec-done-readiness.test.mjs` и версионированная матрица [`docs/opencode-consumer-compatibility.md`](docs/opencode-consumer-compatibility.md) (полный прогон `run-KqnDfZ/result.json`, SHA-256 `42b42e2e9ea544e65cab276b839d79b87f4cef13d9717851c4499a558a05db8a`, включая проверку `nodeModulesTreeSha256` для `ai-factory/node_modules`; `15` строк `supported_tested`, `1` строка `unsupported` — диагностика LSP в OpenCode V2 `2.4.5` отсутствует в API, каталоге и Code Mode при принятом `lsp` в `opencode debug config`).
 
+### Удалено
+- Все 18 отслеживаемых Python-файлов репозитория: 10 модулей `scripts/opencode-consumer/*.py` переписаны на ESM Node.js 18+ (`.mjs`); 8 ранее существовавших исследовательских/бенчмарк-файлов (`docs/agent-plugins-research/probes/{dependencies,frontmatter,verify-remediation,verify-remediation.test}.py`, `docs/runtime-research/prime-agent/kernel-probe.py`, `docs/token-providers-research/rtk/probe.py`, `scripts/rtk-ai-tester-multi/checks.py`, `scripts/t-search-ab-adapter.py`) удалены без замены.
+
 ## [1.8.3] - 2026-11-22
 
 ### Исправлено

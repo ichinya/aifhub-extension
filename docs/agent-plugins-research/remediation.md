@@ -80,8 +80,8 @@ Fixture setup копирует extension в scratch; он не проверяе�
 - [remediation-dependencies.json](remediation-dependencies.json): повторная CommonMark-проверка готового output, включая ограничения path scanner.
 - [remediation-verification.json](remediation-verification.json): проверка `plugin.json` сохранённой официальной schema и хешей всех 27 файлов. Использован `jsonschema 4.25.1`; дополнительные Python packages установлены только в временный venv.
 - [probes/remediation.mjs](probes/remediation.mjs): воспроизводимая диагностическая сборка и runtime-пробы. Весь output создаётся в новом OS temp directory; путь печатается в stderr, JSON — в stdout.
-- [probes/verify-remediation.py](probes/verify-remediation.py): повторная read-only проверка схемы, точного состава, размеров и SHA-256 файлов относительно результата сборки. Лишний файл также считается ошибкой.
-- [probes/verify-remediation.test.py](probes/verify-remediation.test.py): положительная проверка и три негативных контроля в новых временных копиях: изменение байта без изменения размера, лишний и отсутствующий файл.
+- `probes/verify-remediation.py` (удалён из репозитория, сохранён в git-истории): повторная read-only проверка схемы, точного состава, размеров и SHA-256 файлов относительно результата сборки. Лишний файл также считается ошибкой.
+- `probes/verify-remediation.test.py` (удалён из репозитория, сохранён в git-истории): положительная проверка и три негативных контроля в новых временных копиях: изменение байта без изменения размера, лишний и отсутствующий файл.
 
 Подготовка baseline и pinned Python описана в [предыдущем исследовании](follow-up.md). Воспроизведение:
 

@@ -110,7 +110,7 @@ Schema snapshots не заменяют нормативную семантику
 
 ## Воспроизведение и проверки
 
-Все три диагностических скрипта находятся в [probes/frontmatter.py](probes/frontmatter.py), [probes/dependencies.py](probes/dependencies.py), [probes/client-kernel.mjs](probes/client-kernel.mjs). Это исследовательские probes для доверенных исходников, **не публичный exporter/inspector**.
+Ранее использовавшиеся Python-пробы `probes/frontmatter.py` и `probes/dependencies.py` удалены из репозитория (см. git-историю для архивного воспроизведения); актуальный JS-скрипт находится в [probes/client-kernel.mjs](probes/client-kernel.mjs). Это исследовательские probes для доверенных исходников, **не публичный exporter/inspector**.
 
 1. Создать временный рабочий каталог. Получить `git archive 02d3f68538abc9ac1712e3396eb69eca74f9e830`, распаковать в `baseline` вне репозитория.
 2. Получить `agentskills/agentskills` на commit `69ef37e9424c0a7ea9dd2293b559e43ec8176379`. В его `skills-ref` выполнить `uv sync --frozen --no-dev --python 3.12`; Python этого venv используется далее. Для dependency probe установить в этот же временный venv `markdown-it-py==4.0.0` (транзитивно `mdurl==0.1.2`). Версии и хеш исходного lock сохранены в provenance.

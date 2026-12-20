@@ -218,7 +218,7 @@ fixture contents. Prepared scenarios are not executed results.
 
 ## Reproduce the completed probes
 
-Use a disposable checkout of the pinned release. These commands fetch source only:
+Use a disposable checkout of the pinned release. These commands fetch source only (note: `kernel-probe.py` was removed from the working tree and remains only in git history):
 
 ```sh
 git clone --depth 1 --branch v0.9.1 https://github.com/PrimeIntellect-ai/prime-agent.git prime-agent-eval
