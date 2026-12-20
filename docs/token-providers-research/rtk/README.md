@@ -80,7 +80,7 @@ Evaluated on 2026-09-05 against AIFHub base
 | Executed binary SHA-256 | `64c01578fec180a1b1f093e882bc8a673f0a3bf7ecf7094950fec6d897872e01` |
 | Host | Debian under WSL2, Linux x86_64, Python 3.13.5, Git 2.47.3 |
 | Test runner | pytest 8.4.2; complete dependency versions in [results.json](results.json) |
-| Harness | [probe.py](probe.py); its SHA-256 is recorded in the result |
+| Harness | `probe.py` (removed from working tree; preserved in git history); its SHA-256 is recorded in the result |
 | Observation-probe model/runtime | None; the live Pi experiment is reported separately below |
 
 The archive digest matched the release's [`checksums.txt`](https://github.com/rtk-ai/rtk/releases/tag/v0.48.0).
@@ -177,7 +177,8 @@ tracking stores, or preserves a pre-existing user-owned `RTK.md`.
 ## Reproduce
 
 In a separate Linux environment, manually obtain the exact release asset and check
-the archive and extracted binary hashes above. Independently create an isolated
+the archive and extracted binary hashes above (note: `probe.py` was removed from the
+working tree and remains only in git history). Independently create an isolated
 Python environment with `pytest==8.4.2`, `pluggy==1.6.0`, `packaging==26.3`,
 `iniconfig==2.3.0` and `pygments==2.21.0`; no extension dependencies are added.
 Then run the harness from that environment:
