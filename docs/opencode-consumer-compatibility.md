@@ -2,9 +2,9 @@
 
 Версионированный отчёт по проверке неизменённой поставки **AIFHub `1.8.3`** (ревизия `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`) через **AI Factory `2.23.0`** в **OpenCode V1 `1.19.6`** и **OpenCode V2 `2.4.5`** на платформе **`windows-x64`**.
 
-- Профиль запуска: `python -B scripts/opencode-consumer/smoke.py --case all`
-- Очищенное свидетельство (вне checkout): `run-6kkunhjp/result.json` (`111209` байт)
-- SHA-256 `result.json`: `7e1f60a0a91cb0826c39b67d6cd9a7e83528fe022b540b3e8bb3e3644192b634`
+- Профиль запуска: `node scripts/opencode-consumer/smoke.mjs --case all`
+- Очищенное свидетельство (вне checkout): `run-KqnDfZ/result.json` (`107681` байт)
+- SHA-256 `result.json`: `42b42e2e9ea544e65cab276b839d79b87f4cef13d9717851c4499a558a05db8a`
 - Закреплённые входы: [`scripts/opencode-consumer/pins.json`](../scripts/opencode-consumer/pins.json)
   - AI Factory `2.23.0` launcher: `cb043a1d06a593c4566c0f4b3f50212913793d37f9e56be91847522db8c94bb8`
   - AI Factory `2.23.0` package tree: `dc82631c929822aa65f6a0076a178b3d44fb41d4e32400a52e8d08e0bfea668a`
@@ -15,13 +15,13 @@
   - OpenCode V2 `2.4.5` release ZIP: `81c16317fe4edc8cdc550219b059cf57baa585bbf63c0233700add9eefe04c20`
 - Изоляция и завершение процессов:
   - Временный корень удалён: `temporaryRootRemoved: true`.
-  - Пользовательские файлы не изменены: `binary` (`758` проверено, `744` отсутствовало до и после, `unchanged: true`), `configuration` (`125` проверено, `119` отсутствовало до и после, `unchanged: true`).
+  - Пользовательские файлы не изменены: `binary` (`758` проверено, `744` отсутствовало до и после, `unchanged: true`), `configuration` (`125` проверено, `117` отсутствовало до и после, `unchanged: true`).
   - Секреты и абсолютные пути профиля отсутствуют в `result.json` (`OPENCODE_PASSWORD`, `OPENCODE_SERVER_PASSWORD`, `Basic `, домашний каталог пользователя не содержатся).
-  - Все дочерние процессы OpenCode (включая отказ и таймаут) завершаются через Windows Job Object (`smoke.process_job()`).
+  - Все дочерние процессы OpenCode (включая отказ и таймаут) завершаются через Windows Job Object (`withProcessJob()` в `smoke.mjs`).
 
 ## Таблица совместимости P0
 
-| ID | Поверхность | Владелец | Версии | Платформа | Ревизия | Ожидаемое поведение | Наблюдаемое поведение | Свидетельство (`run-6kkunhjp/result.json`) | Статус |
+| ID | Поверхность | Владелец | Версии | Платформа | Ревизия | Ожидаемое поведение | Наблюдаемое поведение | Свидетельство (`run-KqnDfZ/result.json`) | Статус |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `P0-01-install-v1` | Воспроизводимая установка и изоляция (V1) | ai-factory + aifhub | `1.8.3 / 2.23.0 / 1.19.6` | `windows-x64` | `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541` | Проверка SHA-256, `init --agents opencode --no-symlinks --config`, `extension add`, 9 isolated paths, отсутствие auth | `pass`, версия `1.19.6`, `factoryVersion: 2.23.0`, `extensionVersion: 1.8.3`, `authFilesAbsent: true` | `cases.v1` | `supported_tested` |
 | `P0-02-install-v2` | Воспроизводимая установка и изоляция (V2) | ai-factory + aifhub | `1.8.3 / 2.23.0 / 2.4.5` | `windows-x64` | `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541` | Проверка SHA-256 EXE/ZIP, штатная установка, 10 isolated paths (включая `db`), отсутствие auth | `pass`, версия `2.4.5`, `factoryVersion: 2.23.0`, `extensionVersion: 1.8.3`, `authFilesAbsent: true` | `cases.v2` | `supported_tested` |
@@ -51,15 +51,15 @@
    - `cli.json` отсутствовал во всех изолированных прогонах V1 и V2 (`present: false`).
    - Инвентарь `agentFiles` содержит `codex: 9`, `claude: 9`; режим делегирования зафиксирован как `agent_catalog_present` (выполнение дочерних агентов в коммерческих моделях и P1-сценарии не проверялись).
    - Проверки на Linux/macOS, коммерческих LLM-провайдерах, плагинах OpenCode и Orkora не входят в P0.
-   - Поведение негативных проверок SHA-256 установки (подмена V1 EXE и файла в `AIF_FACTORY_ROOT`) проверено отдельно в Task `1.1`, подмена файла в `AIF_FACTORY_ROOT/node_modules` покрыта unit-тестом `test_install_rejects_tampered_node_modules_dependency` и не входит в позитивный прогон `run-6kkunhjp/result.json`.
+   - Поведение негативных проверок SHA-256 установки (подмена V1 EXE и файла в `AIF_FACTORY_ROOT`) проверено отдельно в Task `1.1`, подмена файла в `AIF_FACTORY_ROOT/node_modules` покрыта unit-тестом `install rejects tampered node_modules dependency` в `smoke.test.mjs` и не входит в позитивный прогон `run-KqnDfZ/result.json`.
 
 ## Повторный прогон при изменении AIFHub
 
-При любом изменении поставки AIFHub необходимо закрепить новую ревизию и `gitArchiveTarSha256` в [`scripts/opencode-consumer/pins.json`](../scripts/opencode-consumer/pins.json), выполнить отдельный полный прогон `python -B scripts/opencode-consumer/smoke.py --case all` (не смешивая с baseline `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`), обновить `revision`, `evidence.sha256` и строки матрицы, затем проверить:
+При любом изменении поставки AIFHub необходимо закрепить новую ревизию и `gitArchiveTarSha256` в [`scripts/opencode-consumer/pins.json`](../scripts/opencode-consumer/pins.json), выполнить отдельный полный прогон `node scripts/opencode-consumer/smoke.mjs --case all` (не смешивая с baseline `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`), обновить `revision`, `evidence.sha256` и строки матрицы, затем проверить:
 
 ```powershell
 $env:AIF_SMOKE_RESULTS = "<path-to-run-dir>"
-python -B scripts/opencode-consumer/evidence.py --check-matrix --expected-sha256 "<result-json-sha256>"
+node scripts/opencode-consumer/evidence.mjs --check-matrix --expected-sha256 "<result-json-sha256>"
 ```
 
 ## Черновик upstream issue для AI Factory (renderer/schema `opencode.json`)
@@ -71,7 +71,7 @@ python -B scripts/opencode-consumer/evidence.py --check-matrix --expected-sha256
 - **Фактическое поведение:**
   - OpenCode V1 `1.19.6` изменяет `opencode.json` на диске при первом запуске, добавляя `"$schema": "https://opencode.ai/config.json"` (`beforeSha256: 8e743b11...` → `afterSha256: 9ed5ee7e...`).
   - OpenCode V2 `2.4.5` сохраняет файл побайтово (`bytesUnchanged: true`), но нормализует `mcp.aifhub` → `mcp.servers.aifhub` и legacy `permission.{read,edit,bash,task}` → `permissions[]` (`bash → shell`, `task → subagent`).
-- **Минимальное воспроизведение:** `python -B scripts/opencode-consumer/smoke.py --case discovery` (см. `cases.v1_generated.opencodeConfig`, `cases.v2_generated.opencodeConfig`, `cases.v2_legacy_rules.opencodeConfig`).
+- **Минимальное воспроизведение:** `node scripts/opencode-consumer/smoke.mjs --case discovery` (см. `cases.v1_generated.opencodeConfig`, `cases.v2_generated.opencodeConfig`, `cases.v2_legacy_rules.opencodeConfig`).
 
 <!-- aifhub-consumer-matrix:json:start -->
 ```json
@@ -86,9 +86,9 @@ python -B scripts/opencode-consumer/evidence.py --check-matrix --expected-sha256
     "opencodeV2": "2.4.5"
   },
   "evidence": {
-    "runDir": "run-6kkunhjp",
+    "runDir": "run-KqnDfZ",
     "file": "result.json",
-    "sha256": "7e1f60a0a91cb0826c39b67d6cd9a7e83528fe022b540b3e8bb3e3644192b634"
+    "sha256": "42b42e2e9ea544e65cab276b839d79b87f4cef13d9717851c4499a558a05db8a"
   },
   "rows": [
     {
