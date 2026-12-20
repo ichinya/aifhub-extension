@@ -3,11 +3,12 @@
 Версионированный отчёт по проверке неизменённой поставки **AIFHub `1.8.3`** (ревизия `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`) через **AI Factory `2.23.0`** в **OpenCode V1 `1.19.6`** и **OpenCode V2 `2.4.5`** на платформе **`windows-x64`**.
 
 - Профиль запуска: `python -B scripts/opencode-consumer/smoke.py --case all`
-- Очищенное свидетельство (вне checkout): `run-9bf7_gsd/result.json` (`111113` байт)
-- SHA-256 `result.json`: `8912e815c103368baf6d3e8d39b3d251084a4ec024f27635bcb9e213acdc82b2`
+- Очищенное свидетельство (вне checkout): `run-6kkunhjp/result.json` (`111209` байт)
+- SHA-256 `result.json`: `7e1f60a0a91cb0826c39b67d6cd9a7e83528fe022b540b3e8bb3e3644192b634`
 - Закреплённые входы: [`scripts/opencode-consumer/pins.json`](../scripts/opencode-consumer/pins.json)
   - AI Factory `2.23.0` launcher: `cb043a1d06a593c4566c0f4b3f50212913793d37f9e56be91847522db8c94bb8`
   - AI Factory `2.23.0` package tree: `dc82631c929822aa65f6a0076a178b3d44fb41d4e32400a52e8d08e0bfea668a`
+  - AI Factory `2.23.0` `node_modules` tree: `2c8a1e5196c5d2ca7484a53c111d3df64a364e28365af0055dfcefad9f1a194f`
   - AIFHub `1.8.3` git archive (`4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`): `c7be9dbda3f3408aa9abe0106018615434cb9c400fab36c46911daf4a8abc123`
   - OpenCode V1 `1.19.6` EXE: `9a735720499bfaed8fc62db6f45123aebff929f33af885038068e8068da51cf5`
   - OpenCode V2 `2.4.5` EXE: `860f7170dc786f96d56538b6983da4fd1c5b52bece8e2ecc302a5fd94760d3c6`
@@ -20,7 +21,7 @@
 
 ## Таблица совместимости P0
 
-| ID | Поверхность | Владелец | Версии | Платформа | Ревизия | Ожидаемое поведение | Наблюдаемое поведение | Свидетельство (`run-9bf7_gsd/result.json`) | Статус |
+| ID | Поверхность | Владелец | Версии | Платформа | Ревизия | Ожидаемое поведение | Наблюдаемое поведение | Свидетельство (`run-6kkunhjp/result.json`) | Статус |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `P0-01-install-v1` | Воспроизводимая установка и изоляция (V1) | ai-factory + aifhub | `1.8.3 / 2.23.0 / 1.19.6` | `windows-x64` | `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541` | Проверка SHA-256, `init --agents opencode --no-symlinks --config`, `extension add`, 9 isolated paths, отсутствие auth | `pass`, версия `1.19.6`, `factoryVersion: 2.23.0`, `extensionVersion: 1.8.3`, `authFilesAbsent: true` | `cases.v1` | `supported_tested` |
 | `P0-02-install-v2` | Воспроизводимая установка и изоляция (V2) | ai-factory + aifhub | `1.8.3 / 2.23.0 / 2.4.5` | `windows-x64` | `4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541` | Проверка SHA-256 EXE/ZIP, штатная установка, 10 isolated paths (включая `db`), отсутствие auth | `pass`, версия `2.4.5`, `factoryVersion: 2.23.0`, `extensionVersion: 1.8.3`, `authFilesAbsent: true` | `cases.v2` | `supported_tested` |
@@ -50,7 +51,7 @@
    - `cli.json` отсутствовал во всех изолированных прогонах V1 и V2 (`present: false`).
    - Инвентарь `agentFiles` содержит `codex: 9`, `claude: 9`; режим делегирования зафиксирован как `agent_catalog_present` (выполнение дочерних агентов в коммерческих моделях и P1-сценарии не проверялись).
    - Проверки на Linux/macOS, коммерческих LLM-провайдерах, плагинах OpenCode и Orkora не входят в P0.
-   - Поведение негативных проверок SHA-256 установки (подмена V1 EXE и файла в `AIF_FACTORY_ROOT`) проверено отдельно в Task `1.1` и не входит в позитивный прогон `run-9bf7_gsd/result.json`.
+   - Поведение негативных проверок SHA-256 установки (подмена V1 EXE и файла в `AIF_FACTORY_ROOT`) проверено отдельно в Task `1.1`, подмена файла в `AIF_FACTORY_ROOT/node_modules` покрыта unit-тестом `test_install_rejects_tampered_node_modules_dependency` и не входит в позитивный прогон `run-6kkunhjp/result.json`.
 
 ## Повторный прогон при изменении AIFHub
 
@@ -85,9 +86,9 @@ python -B scripts/opencode-consumer/evidence.py --check-matrix --expected-sha256
     "opencodeV2": "2.4.5"
   },
   "evidence": {
-    "runDir": "run-9bf7_gsd",
+    "runDir": "run-6kkunhjp",
     "file": "result.json",
-    "sha256": "8912e815c103368baf6d3e8d39b3d251084a4ec024f27635bcb9e213acdc82b2"
+    "sha256": "7e1f60a0a91cb0826c39b67d6cd9a7e83528fe022b540b3e8bb3e3644192b634"
   },
   "rows": [
     {

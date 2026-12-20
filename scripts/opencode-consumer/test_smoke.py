@@ -54,6 +54,9 @@ def make_minimal_install_fixture(root):
     launcher = factory / "bin" / "ai-factory.js"
     launcher.write_text("", encoding="utf-8")
     (factory / "package.json").write_text(json.dumps({"version": "2.23.0"}), encoding="utf-8")
+    commander_dir = factory / "node_modules" / "commander"
+    commander_dir.mkdir(parents=True)
+    (commander_dir / "index.js").write_text("export default {};\n", encoding="utf-8")
     pins = json.loads((HERE / "pins.json").read_text(encoding="utf-8"))
     node = smoke.executable("node.exe")
     git = smoke.executable("git.exe")
@@ -76,6 +79,7 @@ def make_minimal_install_fixture(root):
     test_pins["opencode"]["v2"]["releaseZipSha256"] = hashlib.sha256(v2_zip.read_bytes()).hexdigest()
     test_pins["aiFactory"]["launcherSha256"] = hashlib.sha256(launcher.read_bytes()).hexdigest()
     test_pins["aiFactory"]["packageTreeSha256"] = smoke.package_digest(factory)
+    test_pins["aiFactory"]["nodeModulesTreeSha256"] = smoke.dependencies_digest(factory / "node_modules")
     test_pins["aifhub"]["gitArchiveTarSha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
     env_vars = {
         "OPENCODE_V1_EXE": str(v1),
@@ -248,6 +252,44 @@ class SmokeHelpersTest(unittest.TestCase):
                         smoke.package_digest(pkg)
                 finally:
                     os.rmdir(nm)
+
+    def test_dependencies_digest_verifies_tree_and_rejects_reparse_point(self):
+        with managed_tempdir() as root:
+            nm = root / "node_modules"
+            dep = nm / "commander"
+            dep.mkdir(parents=True)
+            (dep / "index.js").write_bytes(b"module.exports = {};")
+            file_sha = hashlib.sha256(b"module.exports = {};").hexdigest()
+            expected = hashlib.sha256(f"{file_sha}  commander/index.js\n".encode("utf-8")).hexdigest()
+            self.assertEqual(smoke.dependencies_digest(nm), expected)
+
+            with self.assertRaisesRegex(smoke.SmokeError, "node_modules directory missing"):
+                smoke.dependencies_digest(root / "missing")
+
+            if sys.platform == "win32":
+                ext = root / "ext"
+                ext.mkdir()
+                link = nm / "evil-link"
+                subprocess.run(
+                    [os.environ["ComSpec"], "/c", "mklink", "/J", str(link), str(ext)],
+                    check=True, capture_output=True,
+                )
+                try:
+                    with self.assertRaisesRegex(smoke.SmokeError, "reparse point"):
+                        smoke.dependencies_digest(nm)
+                finally:
+                    os.rmdir(link)
+
+    def test_install_rejects_tampered_node_modules_dependency(self):
+        with managed_tempdir() as root:
+            test_pins, env_vars = make_minimal_install_fixture(root)
+            dep_file = Path(env_vars["AIF_FACTORY_ROOT"]) / "node_modules" / "commander" / "index.js"
+            dep_file.write_text("export default { compromised: true };\n", encoding="utf-8")
+            res = {"phase": "preflight", "sha256": {}, "cases": {}}
+            with mock.patch.dict(os.environ, env_vars):
+                with self.assertRaisesRegex(smoke.SmokeError, "AI Factory dependencies: SHA-256 mismatch"):
+                    smoke.install(test_pins, res, root)
+            self.assertEqual(res["cases"], {})
 
     @unittest.skipUnless(sys.platform == "win32", "Windows Job Object test")
     def test_run_enforces_stdout_cap_timeout_and_orphan_cleanup(self):

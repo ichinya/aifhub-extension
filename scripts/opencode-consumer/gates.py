@@ -528,6 +528,9 @@ def run_gates(pins, result, destination):
             result["sha256"]["factoryPackage"] = smoke.check_digest(
                 "AI Factory package", smoke.package_digest(factory),
                 pins["aiFactory"]["packageTreeSha256"])
+            result["sha256"]["factoryDependencies"] = smoke.check_digest(
+                "AI Factory dependencies", smoke.dependencies_digest(factory / "node_modules"),
+                pins["aiFactory"]["nodeModulesTreeSha256"])
             smoke.require(smoke.json_file(factory / "package.json")["version"] == pins["aiFactory"]["version"],
                           "AI Factory package version mismatch")
 
@@ -549,6 +552,9 @@ def run_gates(pins, result, destination):
             shutil.copytree(factory, staged_factory, symlinks=True, ignore=smoke.reject_reparse_points)
             smoke.check_digest("staged AI Factory package", smoke.package_digest(staged_factory),
                                pins["aiFactory"]["packageTreeSha256"])
+            smoke.check_digest("staged AI Factory dependencies",
+                               smoke.dependencies_digest(staged_factory / "node_modules"),
+                               pins["aiFactory"]["nodeModulesTreeSha256"])
             launcher = staged_factory / smoke.LAUNCHER
             openspec_dir = install_openspec_shim(tools, node)
 

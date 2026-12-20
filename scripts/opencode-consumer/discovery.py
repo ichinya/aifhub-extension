@@ -558,6 +558,9 @@ def run_discovery(pins, result, destination):
                 pins["aiFactory"]["launcherSha256"])
             hashes["factoryPackage"] = smoke.check_digest(
                 "AI Factory package", smoke.package_digest(factory), pins["aiFactory"]["packageTreeSha256"])
+            hashes["factoryDependencies"] = smoke.check_digest(
+                "AI Factory dependencies", smoke.dependencies_digest(factory / "node_modules"),
+                pins["aiFactory"]["nodeModulesTreeSha256"])
             smoke.require(smoke.json_file(factory / "package.json")["version"] == pins["aiFactory"]["version"],
                           "AI Factory package version mismatch")
 
@@ -581,6 +584,9 @@ def run_discovery(pins, result, destination):
             shutil.copytree(factory, staged_factory, symlinks=True, ignore=smoke.reject_reparse_points)
             smoke.check_digest("staged AI Factory package", smoke.package_digest(staged_factory),
                                pins["aiFactory"]["packageTreeSha256"])
+            smoke.check_digest("staged AI Factory dependencies",
+                               smoke.dependencies_digest(staged_factory / "node_modules"),
+                               pins["aiFactory"]["nodeModulesTreeSha256"])
             (tools / "ai-factory.cmd").write_text(
                 '@"node.exe" "%~dp0ai-factory\\bin\\ai-factory.js" %*\n', encoding="ascii")
             cmd = Path(env["SystemRoot"]) / "System32" / "cmd.exe"

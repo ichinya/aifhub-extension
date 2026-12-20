@@ -294,6 +294,26 @@ def package_digest(root):
     return hashlib.sha256(listing.encode("utf-8")).hexdigest()
 
 
+def dependencies_digest(node_modules_root):
+    require(node_modules_root.is_dir(), "AI Factory node_modules directory missing")
+    attributes = node_modules_root.lstat().st_file_attributes
+    require(not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            "AI Factory dependencies contain a reparse point")
+    rows = []
+    for directory, children, names in os.walk(node_modules_root, onerror=raise_walk_error):
+        base = Path(directory)
+        for name in children + names:
+            path = base / name
+            attributes = path.lstat().st_file_attributes
+            require(not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                    "AI Factory dependencies contain a reparse point")
+        for name in names:
+            path = base / name
+            rows.append((path.relative_to(node_modules_root).as_posix(), fingerprint(path)))
+    listing = "".join(f"{digest}  {name}\n" for name, digest in sorted(rows))
+    return hashlib.sha256(listing.encode("utf-8")).hexdigest()
+
+
 def reject_reparse_points(directory, names):
     for name in names:
         attributes = (Path(directory) / name).lstat().st_file_attributes
@@ -535,6 +555,9 @@ def install(pins, result, destination):
                 pins["aiFactory"]["launcherSha256"])
             hashes["factoryPackage"] = check_digest(
                 "AI Factory package", package_digest(factory), pins["aiFactory"]["packageTreeSha256"])
+            hashes["factoryDependencies"] = check_digest(
+                "AI Factory dependencies", dependencies_digest(factory / "node_modules"),
+                pins["aiFactory"]["nodeModulesTreeSha256"])
             require(json_file(factory / "package.json")["version"] == pins["aiFactory"]["version"],
                     "AI Factory package version mismatch")
 
@@ -558,6 +581,8 @@ def install(pins, result, destination):
             shutil.copytree(factory, staged_factory, symlinks=True, ignore=reject_reparse_points)
             check_digest("staged AI Factory package", package_digest(staged_factory),
                          pins["aiFactory"]["packageTreeSha256"])
+            check_digest("staged AI Factory dependencies", dependencies_digest(staged_factory / "node_modules"),
+                         pins["aiFactory"]["nodeModulesTreeSha256"])
             (tools / "ai-factory.cmd").write_text(
                 '@"node.exe" "%~dp0ai-factory\\bin\\ai-factory.js" %*\n', encoding="ascii")
             # Exercise the same staged PATH entry that installed consumers use.

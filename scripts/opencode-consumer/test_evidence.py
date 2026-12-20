@@ -16,6 +16,7 @@ def make_sample_pins():
             "version": "2.23.0",
             "launcherSha256": "a" * 64,
             "packageTreeSha256": "b" * 64,
+            "nodeModulesTreeSha256": "1" * 64,
         },
         "aifhub": {
             "version": "1.8.3",
@@ -43,6 +44,7 @@ def make_sample_result(pins):
             "v2ReleaseZip": "f" * 64,
             "factoryLauncher": "a" * 64,
             "factoryPackage": "b" * 64,
+            "factoryDependencies": "1" * 64,
             "extensionArchive": "c" * 64,
         },
         "userFiles": {

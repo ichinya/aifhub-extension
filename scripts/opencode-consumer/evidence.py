@@ -20,6 +20,7 @@ REQUIRED_SHA_KEYS = (
     ("v2ReleaseZip", ("opencode", "v2", "releaseZipSha256")),
     ("factoryLauncher", ("aiFactory", "launcherSha256")),
     ("factoryPackage", ("aiFactory", "packageTreeSha256")),
+    ("factoryDependencies", ("aiFactory", "nodeModulesTreeSha256")),
     ("extensionArchive", ("aifhub", "gitArchiveTarSha256")),
 )
 REQUIRED_ROW_IDS = (

@@ -4,6 +4,7 @@
     "version": "2.23.0",
     "launcherSha256": "cb043a1d06a593c4566c0f4b3f50212913793d37f9e56be91847522db8c94bb8",
     "packageTreeSha256": "dc82631c929822aa65f6a0076a178b3d44fb41d4e32400a52e8d08e0bfea668a",
+    "nodeModulesTreeSha256": "2c8a1e5196c5d2ca7484a53c111d3df64a364e28365af0055dfcefad9f1a194f",
     "npmTarballSha256": "26735aae0510247c91a3ff1f6701077172a78a40491a704bfc74f4e50d472d9e",
     "npmTarballUrl": "https://registry.npmjs.org/ai-factory/-/ai-factory-2.23.0.tgz"
   },
