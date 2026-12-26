@@ -18,7 +18,8 @@ export const bindingFor = ({ run, result, task_id }, target) => ({ change_id: ru
   // result time and is never back-filled from the mutable run level, which
   // accept may have advanced past the frozen snapshot. Historical results
   // bind without the field.
-  ...(result.instruction_composition_digest !== undefined ? { instruction_composition_digest: result.instruction_composition_digest } : {}) });
+  ...(result.instruction_composition_digest !== undefined ? { instruction_composition_digest: result.instruction_composition_digest } : {}),
+  ...(run.workspace_trust_digest !== undefined ? { workspace_trust_digest: run.workspace_trust_digest } : {}) });
 export function validCapabilities(c, r, s) {
   const i = c?.idempotency;
   return c?.idempotent_create === true && c.read_by_request_id === true && c.fetch_response === true
@@ -58,6 +59,7 @@ export async function bounded(fn, options) {
   finally { clearTimeout(timer); }
 }
 const phases = ['reserved', 'prepared', 'in_flight', 'pending', 'observed_completed', 'uncertain', 'blocked', 'verified'];
+const trustStatuses = ['admitted', 'unapproved', 'stale', 'incomplete', 'unsupported', 'unavailable', 'blocked'];
 const equal = (a, b) => canonical(a) === canonical(b);
 const count = n => requireValue(Number.isSafeInteger(n) && n >= 0, 'invalid-delivery-state', true);
 const hash = s => requireValue(typeof s === 'string' && /^[a-f0-9]{64}$/.test(s), 'invalid-delivery-state', true);
@@ -99,8 +101,10 @@ export function frozenRequest(r) {
 }
 export function validateDeliveryRequest(r) {
   fields(r, ['schema', 'request_uuid', 'revision', 'phase', 'slot', 'target', 'identity', 'binding', 'body', 'verdict', 'frozen_evidence',
-    'frozen_digest', 'host', 'attempt_count', 'recovery', 'history', 'transport', 'interval', 'created_at', 'updated_at'], ['release', 'usage', 'usage_scope']);
+    'frozen_digest', 'host', 'attempt_count', 'recovery', 'history', 'transport', 'interval', 'created_at', 'updated_at'], ['release', 'usage', 'usage_scope', 'workspace_trust_digest', 'workspace_trust_status']);
   requireValue(r.schema === DELIVERY_REQUEST_SCHEMA && phases.includes(r.phase), 'invalid-delivery-state', true);
+  if (r.workspace_trust_digest !== undefined) hashOrNull(r.workspace_trust_digest);
+  if (r.workspace_trust_status !== undefined) requireValue(trustStatuses.includes(r.workspace_trust_status), 'invalid-delivery-state', true);
   // Usage reporting (#270): the sibling pair is written together and absent
   // together; TRANSPORT_KEYS and the zero-initialized transport never carry it
   // (no fabricated zeros). An answer without usage never erases a persisted one.
@@ -141,7 +145,7 @@ export function validateDeliveryRequest(r) {
   } else {
     fields(r.identity, ['request_uuid', 'body_sha256', 'target_kind']);
     requireValue(r.identity.request_uuid === r.request_uuid && r.identity.body_sha256 === r.body.sha256 && r.identity.target_kind === r.target.kind, 'invalid-delivery-state', true);
-    fields(r.binding, ['change_id', 'run_id', 'task_id', 'run_version_at_prepare', 'result_submitted_version', 'result_digest', 'source_digest', 'context_digest', 'worktree_digest', 'target_digest'], ['instruction_composition_digest']);
+    fields(r.binding, ['change_id', 'run_id', 'task_id', 'run_version_at_prepare', 'result_submitted_version', 'result_digest', 'source_digest', 'context_digest', 'worktree_digest', 'target_digest'], ['instruction_composition_digest', 'workspace_trust_digest']);
     for (const k of ['change_id', 'run_id', 'task_id']) requireValue(r.binding[k] === r.slot[k], 'invalid-delivery-state', true);
     count(r.binding.run_version_at_prepare); count(r.binding.result_submitted_version);
     requireValue(r.binding.run_version_at_prepare > r.binding.result_submitted_version && r.binding.result_submitted_version > 0, 'invalid-delivery-state', true);
@@ -150,6 +154,7 @@ export function validateDeliveryRequest(r) {
     // unavailable degradation, matching the execution-record semantics
     // (review R1).
     if (r.binding.instruction_composition_digest !== undefined) hashOrNull(r.binding.instruction_composition_digest);
+    if (r.binding.workspace_trust_digest !== undefined) hashOrNull(r.binding.workspace_trust_digest);
     requireValue(r.binding.target_digest === digest(r.target), 'invalid-delivery-state', true);
     fields(r.verdict, ['gate', 'gate_result_sha256']); hash(r.verdict.gate_result_sha256);
     requireValue(['verify', 'rules', 'review', 'security'].includes(r.verdict.gate), 'invalid-delivery-state', true);

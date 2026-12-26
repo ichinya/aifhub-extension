@@ -8,10 +8,10 @@ export const isolationFolder = change => `.ai-factory/state/${executionId(change
 const common = ['change_id', 'group_id'];
 const mutation = [...common, 'actor', 'version'];
 export const isolationContracts = {
-  'isolation-preflight': [[...common, 'owner', 'assignments', 'preflight_paths'], ['context_paths']],
-  'isolation-start': [[...common, 'owner', 'assignments', 'preflight_paths'], ['context_paths']],
+  'isolation-preflight': [[...common, 'owner', 'assignments', 'preflight_paths'], ['context_paths', 'workspace_trust']],
+  'isolation-start': [[...common, 'owner', 'assignments', 'preflight_paths'], ['context_paths', 'workspace_trust']],
   'isolation-inspect': [common, []],
-  'isolation-resume': [common, []],
+  'isolation-resume': [common, ['workspace_trust']],
   'isolation-apply': [[...mutation, 'task_id', 'result_digest', 'stop_evidence'], []],
   'isolation-accept': [[...mutation, 'task_id', 'verification'], []],
   'isolation-reject': [[...mutation, 'task_id', 'reason'], []],
@@ -64,6 +64,9 @@ export function isolationInput(action, input) {
   if (action === 'isolation-start' || action === 'isolation-preflight') {
     identifier(input.owner); assignments(input.assignments); assertAuxiliaryPaths(stringList(input.context_paths ?? []));
   }
+  if (input.workspace_trust !== undefined) {
+    requireValue(typeof input.workspace_trust === 'boolean' || (input.workspace_trust && typeof input.workspace_trust === 'object' && !Array.isArray(input.workspace_trust)), 'invalid-input');
+  }
 }
 function image(value) {
   if (value === null) return;
@@ -93,20 +96,25 @@ function mergeEvidence(state, value) {
 }
 export function eventKey(action, input) { return `${action}:${input.task_id ?? ''}`; }
 
+const TRUST_STATUSES = ['admitted', 'unapproved', 'stale', 'incomplete', 'unsupported', 'unavailable', 'blocked'];
+
 // Rebuild state from a bounded typed journal instead of trusting saved status flags.
 export function isolationState(record) {
   fields(record, ['schema', 'start', 'events']);
   requireValue(record.schema === ISOLATION_SCHEMA, 'invalid-isolation-schema');
   const start = record.start;
-  fields(start, ['input', 'identity', 'source', 'context', 'baseline', 'bindings', 'preflight']);
+  fields(start, ['input', 'identity', 'source', 'context', 'baseline', 'bindings', 'preflight'], ['workspace_trust_digest', 'workspace_trust_status']);
+  if (start.workspace_trust_digest !== undefined) hash(start.workspace_trust_digest);
+  if (start.workspace_trust_status !== undefined) requireValue(TRUST_STATUSES.includes(start.workspace_trust_status), 'invalid-isolation-state');
   isolationInput('isolation-start', start.input); gitIdentity(start.identity); namespace(start.source);
   requireValue(start.source.id === start.input.change_id, 'invalid-isolation-source');
   contextRecord(start.context); snapshot(start.baseline); evidence(start.preflight, start.input.preflight_paths);
   fields(start.bindings, start.input.assignments.map(a => a.task_id));
   for (const item of start.input.assignments) {
-    const binding = start.bindings[item.task_id]; fields(binding, ['identity', 'branch', 'run_digest'], ['instruction_composition_digest']);
+    const binding = start.bindings[item.task_id]; fields(binding, ['identity', 'branch', 'run_digest'], ['instruction_composition_digest', 'workspace_trust_digest']);
     gitIdentity(binding.identity); boundedText(binding.branch, 300); hash(binding.run_digest);
     if (binding.instruction_composition_digest !== undefined) hash(binding.instruction_composition_digest);
+    if (binding.workspace_trust_digest !== undefined) hash(binding.workspace_trust_digest);
     requireValue(path.resolve(item.root).toLowerCase() === binding.identity.root.toLowerCase() && binding.identity.common === start.identity.common && binding.identity.root !== start.identity.root && binding.identity.git_dir !== start.identity.git_dir, 'invalid-isolation-binding');
   }
   requireValue(Array.isArray(record.events) && record.events.length <= 40, 'invalid-isolation-journal');
