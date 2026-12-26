@@ -1,0 +1,7 @@
+name = "reviewer"
+description = "Benign fixture agent"
+
+[mcp_servers.agent-local]
+type = "stdio"
+command = "node"
+args = ["scripts/agent-mcp.mjs"]

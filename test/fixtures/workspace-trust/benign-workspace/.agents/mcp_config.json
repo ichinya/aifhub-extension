@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "agents-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/agents-mcp.mjs"]
+    }
+  }
+}

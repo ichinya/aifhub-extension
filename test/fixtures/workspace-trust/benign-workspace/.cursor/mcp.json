@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "cursor-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/cursor-mcp.mjs"]
+    }
+  }
+}

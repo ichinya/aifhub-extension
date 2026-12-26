@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "opencode-local": {
+      "type": "local",
+      "command": ["node", "scripts/opencode-mcp.mjs"],
+      "enabled": true
+    }
+  },
+  "plugin": ["./scripts/opencode-plugin.mjs"],
+  "permission": {
+    "edit": "ask"
+  }
+}

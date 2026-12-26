@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "project-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/mcp-server.mjs"],
+      "env": {
+        "API_TOKEN": "sk-fixture111111111111",
+        "HOMEWARD_PATH": "C:/Users/fixture-user/config"
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "vscode-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/vscode-mcp.mjs"]
+    }
+  }
+}

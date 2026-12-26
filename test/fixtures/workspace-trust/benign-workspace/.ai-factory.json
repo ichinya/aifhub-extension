@@ -1,0 +1,22 @@
+{
+  "version": "fixture-1",
+  "dispatchAgents": {
+    "reviewer": {
+      "command": "node",
+      "args": ["scripts/agent.mjs", "--review"],
+      "env": {
+        "AIFHUB_FAKE_TOKEN": "sk-fixture000000000000"
+      }
+    }
+  },
+  "mcp": {
+    "factory-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/mcp-server.mjs"],
+      "env": {
+        "MCP_FIXTURE_KEY": "fixture-value"
+      }
+    }
+  }
+}

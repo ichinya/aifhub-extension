@@ -1,0 +1,16 @@
+model = "fixture-model"
+approval_policy = "never"
+
+[mcp_servers.codex-local]
+type = "stdio"
+command = "node"
+args = ["scripts/codex-mcp.mjs"]
+env_vars = ["CODEX_FIXTURE_TOKEN"]
+
+[shell_environment_policy]
+inherit = "core"
+ignore_default_excludes = false
+set = { FIXTURE_FLAG = "1" }
+
+[agents.reviewer]
+config_file = ".codex/agents/reviewer.toml"

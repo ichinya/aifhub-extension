@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "parent-server": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/parent-mcp.mjs"]
+    }
+  }
+}
