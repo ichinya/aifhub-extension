@@ -11,6 +11,7 @@ import { validateRunnerMetrics } from './workflow-exchange.mjs';
 import { prepareQaManifest, recordQaResult, publishQaManifest } from './qa-manifest.mjs';
 import { qaStore } from './qa-manifest-store.mjs';
 import { allDeclaredRoots } from './qa-manifest-inputs.mjs';
+import { buildDefaultPolicy, inspectWorkspaceConfiguration } from './workspace-trust-gate.mjs';
 
 const uuid = 'cb737dd1-3484-4e53-93dd-3cd0d1c13da9';
 const gateBody = (gate = 'security', status = 'pass') => Buffer.from('\uFEFFРусский English 😀 e\u0301 &|<>^%! " ` $()\r\n' + renderGateResultBlock(createGateResult({ gate, status,
@@ -129,6 +130,76 @@ test('strict final gate rejects invalid/wrong/unclosed suffix, no old PASS fallb
     await assert.rejects(f.prepare(), { code: 'invalid-gate-evidence' }); assert.equal(f.host.state.counters.create_calls, 0);
   }
 });
+
+const deniedTrust = () => ({
+  policy: buildDefaultPolicy({
+    profile: 'strict',
+    scan_scopes: ['project', 'local'],
+    runtime: { id: 'delivery-fixture', version: '1.0.0', transport: 'cli-dispatch', reload_mode: 'startup' }
+  }),
+  capability: { hook_installed: true }
+});
+const assertTrustDenied = error => error?.blocked === true && error.code === 'workspace-trust-helper-unverified';
+
+test('strict workspace-trust denial before prepare is durably blocked without host access', async t => {
+  const f = await fixture(t);
+  const trustSpec = deniedTrust();
+  await assert.rejects(() => f.prepare({ workspace_trust: trustSpec }), assertTrustDenied);
+  let record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.workspace_trust_status, 'blocked');
+  assert.match(record.workspace_trust_digest, /^[a-f0-9]{64}$/);
+  assert.equal(record.recovery, null);
+  assert.equal(record.attempt_count, 0);
+
+  await assert.rejects(() => f.send({ workspace_trust: trustSpec }), assertTrustDenied);
+  await assert.rejects(() => f.recover({ workspace_trust: trustSpec }), assertTrustDenied);
+  record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.history.filter(e => e.phase === 'blocked').length, 3);
+  assert.equal(record.attempt_count, 0);
+  assert.equal(f.host.state.counters.create_calls, 0);
+  assert.equal(f.host.state.counters.read_calls, 0);
+  assert.equal(f.host.state.counters.fetch_calls, 0);
+});
+
+test('strict workspace-trust denial before send preserves the prepared binding and still blocks resend', async t => {
+  const f = await fixture(t); await f.prepare();
+  const prepared = await f.record();
+  const trustSpec = deniedTrust();
+  await assert.rejects(() => f.send({ workspace_trust: trustSpec }), assertTrustDenied);
+  let record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.workspace_trust_status, 'blocked');
+  assert.equal(record.identity.body_sha256, prepared.identity.body_sha256);
+  assert.deepEqual(record.binding, prepared.binding);
+  assert.equal(record.frozen_digest, prepared.frozen_digest);
+  assert.equal(record.attempt_count, 0);
+  await assert.rejects(() => f.recover({ workspace_trust: trustSpec }), assertTrustDenied);
+  record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.attempt_count, 0);
+  assert.equal(f.host.state.counters.create_calls, 0);
+});
+
+test('strict workspace-trust denial during inspect stays read-only', async t => {
+  const f = await fixture(t);
+  const before = await f.get(f.paths.request);
+  await assert.rejects(() => f.call('delivery-inspect', {
+    ...f.input,
+    workspace_trust: deniedTrust()
+  }, { HostClient: f.host }), assertTrustDenied);
+
+  assert.equal(await f.get(f.paths.request), before);
+  assert.equal(f.host.state.counters.create_calls, 0);
+  assert.equal(f.host.state.counters.read_calls, 0);
+  assert.equal(f.host.state.counters.fetch_calls, 0);
+});
+
 test('checksummed forged nested state and changed projection identity are rejected', async t => {
   const f = await fixture(t); await f.prepare(); const r = await f.record();
   r.identity.body_sha256 = digest('forged');
@@ -413,4 +484,69 @@ test('a negative usage_reporting declaration is authoritative: unsolicited usage
     assert.equal(r.runner_metrics.tokens, null);
     assert.equal(r.runner_metrics.tool_calls, null);
   }
+});
+
+async function deliveryApproval(f) {
+  const spec = deniedTrust();
+  spec.expectedHelperDigest = digest(await readFile(new URL('./workspace-trust-gate.mjs', import.meta.url)));
+  const { inventory } = await inspectWorkspaceConfiguration({ workspaceRoot: f.root, policy: spec.policy, logLevel: 'silent' });
+  const approval = {
+    approval_id: 'delivery-approval', workspace_scope_id: inventory.workspace_scope_id,
+    config_set_digest: inventory.config_set_digest, runtime_id: spec.policy.runtime.id, runtime_version: spec.policy.runtime.version,
+    head: inventory.source_revision.head, branch: inventory.source_revision.branch,
+    source_scopes: spec.policy.scan_scopes, issued_at: '2026-12-26T00:00:00.000Z'
+  };
+  return { missing: { workspace_trust: spec }, valid: { workspace_trust: { ...spec, approval } } };
+}
+
+test('PR326-2 the same reservation can be prepared after strict approval, including journal recovery', async t => {
+  const f = await fixture(t);
+  const { missing, valid } = await deliveryApproval(f);
+  await assert.rejects(f.prepare(missing), { code: 'workspace-trust-unapproved' });
+  await assert.rejects(f.prepare(), { code: 'workspace-trust-unapproved' });
+  await assert.rejects(f.prepare(valid, { failpoint: name => {
+    if (name === 'after-prepare-journal') throw new Error('interrupted');
+  } }), /interrupted/);
+  assert.equal((await f.prepare(valid)).state, 'prepared');
+  assert.equal((await f.send(valid)).delivery_verified, true);
+  assert.equal(f.host.state.counters.create_calls, 1);
+});
+
+test('PR326-2 recover after trust denial preserves the prepared request and prevents duplicates', async t => {
+  const f = await fixture(t);
+  const { missing, valid } = await deliveryApproval(f);
+  await f.prepare(valid);
+  const prepared = await f.record();
+  await assert.rejects(f.send(missing), { code: 'workspace-trust-unapproved' });
+  assert.equal((await f.recover()).state, 'blocked');
+  assert.equal(f.host.state.counters.read_calls, 0);
+  assert.equal((await f.recover(valid)).delivery_verified, true);
+  assert.equal((await f.record()).frozen_digest, prepared.frozen_digest);
+  assert.equal((await f.record()).workspace_trust_error, undefined);
+  assert.equal((await f.send(valid)).delivery_verified, true);
+  assert.equal(f.host.state.counters.create_calls, 1);
+});
+
+test('PR326-2 strict approval never clears a subsequent identity conflict', async t => {
+  const f = await fixture(t);
+  const { missing, valid } = await deliveryApproval(f);
+  await f.prepare(valid);
+  await assert.rejects(f.send(missing), { code: 'workspace-trust-unapproved' });
+  assert.equal((await f.send({ run_id: 'other-run' })).code, 'delivery-identity-conflict');
+  assert.equal((await f.recover(valid)).state, 'blocked');
+  assert.equal(f.host.state.counters.create_calls, 0);
+});
+
+test('PR326-2 restoring trust cannot authorize a second create without explicit resend', async t => {
+  const f = await fixture(t, { mode: 'before-commit' });
+  const { missing, valid } = await deliveryApproval(f);
+  await f.prepare(valid);
+  const uncertain = await f.send(valid);
+  assert.equal(uncertain.retry_create_allowed, true);
+  await assert.rejects(f.recover(missing), { code: 'workspace-trust-unapproved' });
+  f.host.mode = 'normal';
+  assert.equal((await f.recover(valid)).delivery_verified, false);
+  assert.equal(f.host.state.counters.create_calls, 1);
+  assert.equal((await f.recover({ ...valid, ...resend(uncertain) })).delivery_verified, true);
+  assert.equal(f.host.state.completions.length, 1);
 });

@@ -8,11 +8,15 @@ export const LEDGER_SCHEMA = 'aifhub.fix-attempts.v2';
 export const SOURCE_SCHEMA = 'aifhub.execution-source.v1';
 export const TX_SCHEMA = 'aifhub.execution-transaction.v1';
 export const COMPOSITION_STATUSES = ['unavailable', 'incomplete', 'unverified', 'stale', 'verified'];
+export const WORKSPACE_TRUST_STATUSES = ['admitted', 'unapproved', 'stale', 'incomplete', 'unsupported', 'unavailable', 'blocked'];
 export const hash = value => requireValue(typeof value === 'string' && /^[a-f0-9]{64}$/.test(value), 'invalid-state');
 // Additive composition binding (#252): optional next to context_digest, never
 // a replacement; historical records without the fields stay valid.
 export const compositionDigest = value => { if (value !== undefined && value !== null) hash(value); return value; };
 export const compositionStatus = value => { if (value !== undefined) enumeration(value, COMPOSITION_STATUSES); return value; };
+// Additive WorkspaceTrustGate binding (#324): strictly optional and omitted on unopted runs.
+export const workspaceTrustDigest = value => { if (value !== undefined && value !== null) hash(value); return value; };
+export const workspaceTrustStatus = value => { if (value !== undefined) enumeration(value, WORKSPACE_TRUST_STATUSES); return value; };
 const integer = n => requireValue(Number.isSafeInteger(n) && n >= 1, 'invalid-state');
 const enumeration = (v, values) => requireValue(values.includes(v), 'invalid-state');
 const object = v => requireValue(v && typeof v === 'object' && !Array.isArray(v), 'invalid-state');
@@ -76,12 +80,13 @@ export function resultPayload(input) {
   return {...input, changed_files:[...input.changed_files].sort(), evidence:[...input.evidence].sort()};
 }
 export function resultRecord(value, run, task) {
-  const extra = ['change_id','task_id','run_id','base_revision','context_digest','worktree_digest','evidence_digests','payload_digest','submitted_version','digest','instruction_composition_digest','instruction_composition_status'];
+  const extra = ['change_id','task_id','run_id','base_revision','context_digest','worktree_digest','evidence_digests','payload_digest','submitted_version','digest','instruction_composition_digest','instruction_composition_status','workspace_trust_digest','workspace_trust_status'];
   const payload = Object.fromEntries(Object.entries(value).filter(([k])=>!extra.includes(k)));
   resultPayload(payload);
   requireValue(value.change_id===run.change_id && value.run_id===run.run_id && value.task_id===task && value.base_revision===run.initial_worktree.head && value.context_digest===run.context.digest, 'invalid-state');
   hash(value.worktree_digest); refs(value.evidence_digests); integer(value.submitted_version);
   compositionDigest(value.instruction_composition_digest); compositionStatus(value.instruction_composition_status);
+  workspaceTrustDigest(value.workspace_trust_digest); workspaceTrustStatus(value.workspace_trust_status);
   requireValue(canonical(Object.keys(value.evidence_digests).sort())===canonical(payload.evidence) && value.payload_digest===digest(payload), 'invalid-state');
   const {digest: checksum,...rest}=value; requireValue(checksum===digest(rest),'invalid-state');
 }
@@ -124,8 +129,9 @@ function receipt(value) {
   fields(value,['action','input_digest','submitted_version','output']);
   enumeration(value.action,['result','accept','batch-seal','batch-result','batch-accept','batch-close','interrupt','stop-confirm','upgrade']);
   hash(value.input_digest); integer(value.submitted_version);
-  fields(value.output,['schema','change_id','run_id','kind','lifecycle','execution_state','version'],['receipt_digest','seal_digest','result_digest','task_id','accepted','unfinished','recovery_id','confirmation_id','instruction_composition_digest','instruction_composition_status']);
+  fields(value.output,['schema','change_id','run_id','kind','lifecycle','execution_state','version'],['receipt_digest','seal_digest','result_digest','task_id','accepted','unfinished','recovery_id','confirmation_id','instruction_composition_digest','instruction_composition_status','workspace_trust_digest','workspace_trust_status']);
   compositionDigest(value.output.instruction_composition_digest); compositionStatus(value.output.instruction_composition_status);
+  workspaceTrustDigest(value.output.workspace_trust_digest); workspaceTrustStatus(value.output.workspace_trust_status);
   requireValue(value.output.schema===RUN_SCHEMA,'invalid-state'); executionId(value.output.change_id); identifier(value.output.run_id); integer(value.output.version);
   enumeration(value.output.kind,['single','batch']); enumeration(value.output.lifecycle,['active','sealed','closed','interrupted']); enumeration(value.output.execution_state,['running','unknown','stopped']);
   for (const k of ['receipt_digest','seal_digest','result_digest']) if(value.output[k]!==undefined) hash(value.output[k]);
@@ -164,8 +170,9 @@ function transitionReceipt(run, action, additions, values, key=action) {
   requireValue(saved && saved.action===action,'invalid-state');
   // Receipt outputs may carry the additive composition binding from the run
   // (review F4); the digest over the output body already covers them.
-  fields(saved.output,['schema','change_id','run_id','kind','lifecycle','execution_state','version','receipt_digest'],['instruction_composition_digest','instruction_composition_status',...additions]);
+  fields(saved.output,['schema','change_id','run_id','kind','lifecycle','execution_state','version','receipt_digest'],['instruction_composition_digest','instruction_composition_status','workspace_trust_digest','workspace_trust_status',...additions]);
   compositionDigest(saved.output.instruction_composition_digest); compositionStatus(saved.output.instruction_composition_status);
+  workspaceTrustDigest(saved.output.workspace_trust_digest); workspaceTrustStatus(saved.output.workspace_trust_status);
   for(const [key,value] of Object.entries(values))requireValue(canonical(saved.output[key])===canonical(value),'invalid-state');
   return saved;
 }
@@ -213,7 +220,7 @@ function batchReceipts(run) {
 export function validateRun(run, {predecessors=[]}={}) {
   const legacy=run?.schema==='aifhub.execution.v1';
   requireValue(legacy || run?.schema===RUN_SCHEMA,'unsupported-run-schema');
-  fields(run,['schema','change_id','run_id','task_id','owner','worker','role','scope','context_paths','version','status','context','initial_worktree','checkpoint',...(!legacy?['kind','lifecycle','execution_state','source','receipts','created_at','updated_at']:[])], ['result','accepted_by',...(!legacy?['manifest','preflight','items','seal','closure','recovery','confirmation','legacy','instruction_composition_digest','instruction_composition_status','timings']:[])]);
+  fields(run,['schema','change_id','run_id','task_id','owner','worker','role','scope','context_paths','version','status','context','initial_worktree','checkpoint',...(!legacy?['kind','lifecycle','execution_state','source','receipts','created_at','updated_at']:[])], ['result','accepted_by',...(!legacy?['manifest','preflight','items','seal','closure','recovery','confirmation','legacy','instruction_composition_digest','instruction_composition_status','workspace_trust_digest','workspace_trust_status','timings']:[])]);
   if(!legacy && run.timings!==undefined)timingsBlock(run.timings);
   executionId(run.change_id); identifier(run.run_id); if(run.task_id!==null || legacy) identifier(run.task_id);
   identifier(run.owner); identifier(run.worker); enumeration(run.role,['implement','fix']);
@@ -221,6 +228,7 @@ export function validateRun(run, {predecessors=[]}={}) {
   run.scope.forEach(portablePath); assertAuxiliaryPaths(run.context_paths);
   integer(run.version); enumeration(run.status,['started','completed','failed','blocked','cancelled','timed_out','accepted']);
   compositionDigest(run.instruction_composition_digest); compositionStatus(run.instruction_composition_status);
+  workspaceTrustDigest(run.workspace_trust_digest); workspaceTrustStatus(run.workspace_trust_status);
   contextRecord(run.context); snapshot(run.initial_worktree);
   fields(run.checkpoint,['worktree','progress'],['instruction_composition_digest','instruction_composition_status']); snapshot(run.checkpoint.worktree); progressRecord(run.checkpoint.progress);
   compositionDigest(run.checkpoint.instruction_composition_digest); compositionStatus(run.checkpoint.instruction_composition_status);

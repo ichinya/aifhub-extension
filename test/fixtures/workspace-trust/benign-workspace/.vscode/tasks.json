@@ -1,0 +1,20 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "benign-open-task",
+      "type": "shell",
+      "command": "node",
+      "args": ["scripts/task.mjs"],
+      "runOptions": {
+        "runOn": "folderOpen"
+      },
+      "options": {
+        "env": {
+          "TASK_FIXTURE_TOKEN": "fixture-task-token"
+        }
+      },
+      "problemMatcher": []
+    }
+  ]
+}

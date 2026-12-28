@@ -1509,8 +1509,8 @@ describe('claim-evidence registration contracts', () => {
     const descriptionMatch = /const DESCRIPTION = '([^']+)'/.exec(wrapper);
     assert.ok(descriptionMatch, 'wrapper must pin DESCRIPTION');
     assert.equal(manifest.version, '1.8.3', 'the version stays the release 1.8.3 bump; per-change pins update at releases');
-    // reason: per-consumer registration edit — #284 added aifhub-context-selection-overlay (28 -> 29)
-    assert.equal(manifest.commands.length, 29, 'one command added on top of #281 (26 -> 27), #283 (27 -> 28), and #284 (28 -> 29)');
+    // reason: per-consumer registration edit — #324 added aifhub-workspace-trust (29 -> 30)
+    assert.equal(manifest.commands.length, 30, 'one command added on top of #281 (26 -> 27), #283 (27 -> 28), #284 (28 -> 29), and #324 (29 -> 30)');
     assert.ok(contract.includes("name: 'aifhub-claim-evidence-check'"));
     assert.ok(contract.includes(descriptionMatch[1]));
     assert.equal(command.description, descriptionMatch[1], 'extension.json and wrapper descriptions must be byte-identical');

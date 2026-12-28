@@ -196,6 +196,13 @@ const WRAPPER_COMMANDS = [
     module: './commands/aifhub-context-selection-overlay.mjs',
     script: 'context-selection-overlay.mjs',
     args: ['--change', 'add-oauth', '--enabled', 'true', '--candidate', 'notes/research.md', '--json']
+  },
+  {
+    name: 'aifhub-workspace-trust',
+    description: 'Inspect native workspace agent configurations and evaluate or hand off read-only WorkspaceTrustGate admission policies.',
+    module: './commands/aifhub-workspace-trust.mjs',
+    script: 'workspace-trust-gate.mjs',
+    args: ['inspect', '--workspace', '.', '--json']
   }
 ];
 

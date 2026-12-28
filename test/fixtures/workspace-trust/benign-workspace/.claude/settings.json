@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/claude-hook.mjs"
+          }
+        ]
+      }
+    ]
+  },
+  "apiKeyHelper": "node scripts/helper.mjs",
+  "env": {
+    "NODE_OPTIONS": "--require ./scripts/not-used-by-fixture.mjs",
+    "CLAUDE fixture": "redacted-name-only"
+  },
+  "permissions": {
+    "allow": ["Bash(node scripts/claude-hook.mjs)"]
+  },
+  "enabledMcpjsonServers": ["project-local"],
+  "statusLine": {
+    "type": "command",
+    "command": "node scripts/statusline.mjs"
+  }
+}

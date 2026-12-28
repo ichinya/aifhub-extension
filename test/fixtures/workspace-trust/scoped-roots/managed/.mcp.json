@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "managed-policy-server": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/managed-mcp.mjs"]
+    }
+  }
+}

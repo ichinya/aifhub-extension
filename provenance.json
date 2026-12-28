@@ -1,6 +1,6 @@
 {
   "version": "1.8.3",
-  "released_at": "2026-12-20T10:27:19.971Z",
+  "released_at": "2026-12-28T09:12:38.288Z",
   "files": [
     {
       "path": "scripts/workflow-state-store.mjs",
@@ -8,11 +8,11 @@
     },
     {
       "path": "scripts/execution-state.mjs",
-      "sha256": "6706b8b3e06e810b2f088bdd0c899508d2437138d2feaf819cb9fa63595ad57b"
+      "sha256": "c283d2b07528fe2e4e2f52760ceec3baec1cd521c73b9145e510069d27dc985d"
     },
     {
       "path": "scripts/execution-records.mjs",
-      "sha256": "a8916520b2e90f2e20e04f06bbeb80c33b610208b6453f7f005e4d37aaee1335"
+      "sha256": "ab7277350a672996debb8d46326a98e1a1bc58e0ad7c06c77bb022df784e8a00"
     },
     {
       "path": "scripts/execution-task-source.mjs",
@@ -20,19 +20,19 @@
     },
     {
       "path": "scripts/isolated-execution.mjs",
-      "sha256": "635f06b474aaadc94b3162c8ab4641adf519d61d5837835db659eaab380b551e"
+      "sha256": "e08a95beeccc2148a524bc1c3579c4d96e3c413736156a3e24d16f4e6e6db8ae"
     },
     {
       "path": "scripts/host-delivery.mjs",
-      "sha256": "a2b6ed85e943ae008d3ef79e6c6bd1b7d105a10f914fd2588bd0b2b80743efe3"
+      "sha256": "8f3a45dc4a202e40356ac8ac1ff6a7b5b75edd29ecdef395daa598e7c3058e7f"
     },
     {
       "path": "scripts/host-delivery-store.mjs",
-      "sha256": "338cb83394f163e7873032f3eeafbe2a32b3bf0a5db3eb6fe309408c457028c2"
+      "sha256": "3f9e0cd5fb8ed61d9efa33609d4576700354b44bc45c25989f6da951c165e996"
     },
     {
       "path": "scripts/no-shell-process.mjs",
-      "sha256": "a36678811a1a98bebcccffea97447ad9a330b182112a901ae5f9ae9814365a89"
+      "sha256": "a0f969509f6c33ff01c0fd10fe47edd508ab25968df18c2d950422921c4dc174"
     },
     {
       "path": "scripts/host-lifecycle.mjs",

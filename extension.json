@@ -148,6 +148,11 @@
       "name": "aifhub-context-selection-overlay",
       "description": "Run opt-in advisory context selection over the exact baseline SessionBrief for presented supporting candidates without changing evidence, replacing the protected minimum, or authorizing progression.",
       "module": "./commands/aifhub-context-selection-overlay.mjs"
+    },
+    {
+      "name": "aifhub-workspace-trust",
+      "description": "Inspect native workspace agent configurations and evaluate or hand off read-only WorkspaceTrustGate admission policies.",
+      "module": "./commands/aifhub-workspace-trust.mjs"
     }
   ],
   "skills": [

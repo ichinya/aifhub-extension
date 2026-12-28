@@ -7,6 +7,7 @@
 - [SDD profiles and SessionBrief (P0)](sdd-profiles.md) — глубина planning, независимые quality gates, compiler/status и точный digest implementation context для classic/OpenSpec; [native classic contract](classic-session-brief.md), [ADR 0004](adr/0004-sdd-profiles-and-session-brief.md).
 - [Workflow exchange exports (P2)](workflow-exchange.md) — versioned registry/bundle/evaluation exports для кросс-проектных consumers (aifhub#29, orkora#229), lineage vocabulary, evidence classes и privacy boundaries.
 - [Runner metrics collector (#230, этап 1)](runner-metrics.md) — read-only агрегация delivery snapshots, run-записей и opt-in QA-результатов в один `aifhub.runner_metrics.v1`: CLI-контракт, семантика unknown/zero, две дедупликации, record-span оговорки и граница невмешательства.
+- [Workspace Trust Gate](workspace-trust-gate.md) — opt-in read-only inventory и external-approval допуск native agent/IDE configuration: strict/advisory, honest capability, helper custody, exact drift, redacted receipts и QA namespace.
 
 Эта документация описывает workflow AIFHub Extension v1:
 
@@ -44,15 +45,16 @@ OpenSpec CLI features вызываются через AIFHub wrappers и `script
 14. [Trace Link Suggestions Policy](trace-link-suggestions-policy.md) - opt-in advisory producer предложений связей требование → символ → сценарий/тест для review/improve: закрытый typed graph узлов/рёбер, exact-ref checks с резолюцией до emit, custody-ридер trace-манифеста с честными not_run, «hooks preview / explicit `--write` persists» и QA-изоляция namespace.
 15. [Context Selection Overlay Policy](context-selection-overlay-policy.md) - opt-in advisory AI-слой отбора supporting-кандидатов поверх exact baseline SessionBrief для review/implement: protected minimum verbatim без подмены, закрытая статусная модель с раздельными оценками, конфликты только suspected без подавления, fail-closed бюджет в измеренных байтах, честные fallback, stale по hash, verify-level пиннинг, «hooks preview / explicit `--write` persists» и QA-изоляция namespace.
 16. [Decision Corrections Policy](decision-corrections-policy.md) - opt-in project-scoped store подтверждённых коррекций AI-оценок (DecisionCorrectionFixture): immutable fixture-версии с точными байтами, digest-bound preview→save, dedup по logical identity, статусы + ambiguity-маркер, привязка к evolution-транзакциям без расширения их контракта, локальный structural replay с честной оговоркой, held-out иммунитет, writer-гарды и QA-изоляция namespace.
-17. [OpenSpec Compatibility](openspec-compatibility.md) - optional CLI adapter support, exact-tagged OpenSpec 1.17.0 reviewed baseline from 1.3.1 (cumulative 1.16.0/1.16.1/1.17.0 с npm-каналом Node >=22.12.0 и diagnostics-only `packageRequiresNode`/`packageNodeSupported`), prior exact-tagged OpenSpec 1.15.0 baseline, tracked Git/npm custody and CLI matrix, pinned AI Factory 2.19.0 release plus selectable 2.18.1/2.19.0 published-executable smoke targets, requirements reconciliation gates, browser-replay write scope, cumulative 2.18 classic/ultra plan and research contracts, upstream coherence ownership, revision-bound receipt, archive guard, ownership/no-op ledger, artifact sync points, rules gate, Node requirements, validation policy flags и degraded mode.
-18. [OpenSpec Artifact Validation](openspec-validation.md) - AIFHub contract validator поверх OpenSpec CLI validation.
-19. [OpenSpec Coverage Matrix](spec-coverage.md) - requirement-to-task-to-code coverage evidence и verify/done policy.
-20. [Legacy Plan Migration](legacy-plan-migration.md) - если существующие `.ai-factory/plans` artifacts нужно перенести в OpenSpec-native changes.
-21. [Active Change Resolver](active-change-resolver.md) - active change selection, runtime paths, current pointer behavior и ambiguity diagnostics.
-22. [Handoff Validation Profile](handoff-validation-profile.md) - read-only orchestration summary contract.
-23. [ADR 0001](adr/0001-openspec-native-artifact-protocol.md) - v1 artifact ownership decision.
-24. [ADR 0002: Optional Project Glossary](adr/0002-optional-project-context-glossary.md) - protocol-neutral glossary ownership, lexical authority and deferred OKF decision.
-25. [ADR 0003: Durable Project Review Policy](adr/0003-durable-project-review-policy.md) - review-policy namespace, ownership, authority and session-state separation.
+17. [Workspace Trust Gate](workspace-trust-gate.md) - opt-in read-only inventory native agent/IDE configuration, external approval без второго store, honest enforcement capability, externally verified helper custody, exact drift invalidation, redacted receipts и QA namespace.
+18. [OpenSpec Compatibility](openspec-compatibility.md) - optional CLI adapter support, exact-tagged OpenSpec 1.17.0 reviewed baseline from 1.3.1 (cumulative 1.16.0/1.16.1/1.17.0 с npm-каналом Node >=22.12.0 и diagnostics-only `packageRequiresNode`/`packageNodeSupported`), prior exact-tagged OpenSpec 1.15.0 baseline, tracked Git/npm custody and CLI matrix, pinned AI Factory 2.19.0 release plus selectable 2.18.1/2.19.0 published-executable smoke targets, requirements reconciliation gates, browser-replay write scope, cumulative 2.18 classic/ultra plan and research contracts, upstream coherence ownership, revision-bound receipt, archive guard, ownership/no-op ledger, artifact sync points, rules gate, Node requirements, validation policy flags и degraded mode.
+19. [OpenSpec Artifact Validation](openspec-validation.md) - AIFHub contract validator поверх OpenSpec CLI validation.
+20. [OpenSpec Coverage Matrix](spec-coverage.md) - requirement-to-task-to-code coverage evidence и verify/done policy.
+21. [Legacy Plan Migration](legacy-plan-migration.md) - если существующие `.ai-factory/plans` artifacts нужно перенести в OpenSpec-native changes.
+22. [Active Change Resolver](active-change-resolver.md) - active change selection, runtime paths, current pointer behavior и ambiguity diagnostics.
+23. [Handoff Validation Profile](handoff-validation-profile.md) - read-only orchestration summary contract.
+24. [ADR 0001](adr/0001-openspec-native-artifact-protocol.md) - v1 artifact ownership decision.
+25. [ADR 0002: Optional Project Glossary](adr/0002-optional-project-context-glossary.md) - protocol-neutral glossary ownership, lexical authority and deferred OKF decision.
+26. [ADR 0003: Durable Project Review Policy](adr/0003-durable-project-review-policy.md) - review-policy namespace, ownership, authority and session-state separation.
 
 Остальные runtime-specific guides являются supporting references:
 
@@ -71,6 +73,7 @@ OpenSpec CLI features вызываются через AIFHub wrappers и `script
 | Guide | Назначение |
 |---|---|
 | [Validation Providers](validation-providers.md) | Composable HLV/Lekalo validation, independent tool switches and artifact selection, required/optional policy, revision-bound evidence, read-only doctor and Lekalo semantic impact/context |
+| [Workspace Trust Gate](workspace-trust-gate.md) | Opt-in read-only native config inventory, external approval binding, strict/advisory decisions, honest capability matrix, helper custody, drift invalidation, redacted atomic receipts and QA namespace isolation |
 | [Prime Agent Runtime Evaluation](runtime-research/prime-agent/README.md) | Runtime adoption deferred: mutable harness roles, permission boundary, admission-only delegation, distribution constraints and reproducible source/kernel probes |
 | [Исследование совместимости с Agent Plugins 1.0](agent-plugins-research/README.md) | Исправленный двухskill subset: 27 файлов, явные exclusions, schema/validator checks и положительные/отрицательные MCP project-binding probes |
 | [Persistent Workflow Mechanics](workflow-mechanics.md) | Canonical task sources, sealed batches, interruption recovery, persistent fix budgets and reversible skill-context evolution |

@@ -1,0 +1,15 @@
+config_version: 1
+aifhub:
+  tools:
+    openspec: true
+    hlv: true
+    lekalo: false
+  providers:
+    hlv:
+      enable: true
+      executable: hlv
+      policy: optional
+  contextDedup:
+    mode: sqz
+    sqz:
+      command: sqz

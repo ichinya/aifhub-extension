@@ -31,6 +31,7 @@ export function buildNoShellInvocation({ command, args = [], platform = process.
   if (platform === 'win32' && ['.cmd', '.bat'].includes(path.extname(command).toLowerCase())) {
     if (!comSpec || !path.win32.isAbsolute(comSpec)) fail('missing-comspec');
     token(comSpec);
+    if (path.win32.basename(comSpec).toLowerCase() !== 'cmd.exe') fail('invalid-comspec');
     const commandLine = [command, ...args].map(quoteWindowsCmdToken).join(' ');
     return { command: comSpec, args: ['/d', '/v:off', '/s', '/c', `"${commandLine}"`], adapter: 'windows-comspec', options: { shell: false } };
   }

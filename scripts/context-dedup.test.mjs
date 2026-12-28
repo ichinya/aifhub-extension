@@ -794,6 +794,47 @@ describe('recordRead decisions', () => {
     assert.doesNotMatch(result.stdout, /\uFFFD/);
   });
 
+
+  it('never derives the SQZ child SystemRoot or taskkill executable from project-controlled environment', { skip: process.platform !== 'win32' }, async () => {
+    const projectSystemRoot = path.join(rootDir, 'windows');
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.pid = 43210;
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = () => {
+      queueMicrotask(() => child.emit('close', null));
+    };
+
+    let spawnEnv;
+    let taskkillCommand = null;
+    const result = await runSqzCompression({
+      content: 'trigger timeout',
+      cwd: rootDir,
+      timeoutMs: 10,
+      env: { SystemRoot: projectSystemRoot, PATH: 'safe' },
+      spawnFn(_command, _args, spawnOptions) {
+        spawnEnv = spawnOptions.env;
+        return child;
+      },
+      execFileImpl(command, _args, _options, callback) {
+        taskkillCommand = command;
+        queueMicrotask(() => {
+          callback(null, '', '');
+          child.emit('close', null);
+        });
+      }
+    });
+
+    assert.equal(result.code, 'timeout');
+    assert.notEqual(spawnEnv?.SystemRoot, projectSystemRoot, 'the SQZ child must not inherit a project-controlled SystemRoot');
+    assert.ok(taskkillCommand, 'Windows timeout cleanup must use an injectable bounded taskkill path in this regression');
+    assert.equal(taskkillCommand.split(path.sep).join('/').toLowerCase().endsWith('/system32/taskkill.exe'), true);
+    assert.ok(!taskkillCommand.toLowerCase().startsWith(rootDir.toLowerCase()), 'taskkill must not resolve inside the project');
+  });
+
   it('does not hold the project gate while SQZ runs in another session', async () => {
     const policy = resolveContextDedupPolicy(`aifhub:
   contextDedup:

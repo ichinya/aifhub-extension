@@ -63,10 +63,80 @@ function view(record, state, extra = {}) {
   return { schema: ISOLATION_SCHEMA, change_id: record.start.input.change_id, group_id: record.start.input.group_id,
     version: state.version, phase: state.phase, owner: record.start.input.owner,
     context_digest: record.start.context.digest, worktree_digest: digest(state.expected),
+    ...(record.start.workspace_trust_digest !== undefined ? { workspace_trust_digest: record.start.workspace_trust_digest } : {}),
+    ...(record.start.workspace_trust_status !== undefined ? { workspace_trust_status: record.start.workspace_trust_status } : {}),
     assignments: record.start.input.assignments.map(a => ({ task_id: a.task_id, root: record.start.bindings[a.task_id].identity.root, run_id: a.run_id, worker: a.worker, status: state.items[a.task_id].status })),
     pending_task: state.pending?.task_id ?? null, recovery: state.pending?.event?.input ?? null,
     closure: state.closure ? { ...state.closure, digest: digest(state.closure) } : null,
     abandoned: state.abandoned ?? null, ...extra };
+}
+
+function recordedStartInput(input) {
+  const saved = structuredClone(input);
+  if (saved.workspace_trust?.by_task !== undefined) {
+    // Bind replays without copying every approved inventory into the journal.
+    saved.workspace_trust = { input_digest: digest(saved.workspace_trust) };
+  }
+  return saved;
+}
+
+function trustSpecForWorker(spec, taskId) {
+  const value = spec === true ? {} : { ...spec };
+  delete value.rootDir;
+  delete value.workspaceRoot;
+  if (value.workspaceTrust && typeof value.workspaceTrust === 'object' && !Array.isArray(value.workspaceTrust)) {
+    value.workspaceTrust = { ...value.workspaceTrust };
+    delete value.workspaceTrust.rootDir;
+    delete value.workspaceTrust.workspaceRoot;
+  }
+  const byTask = value.by_task;
+  if (byTask !== undefined) {
+    requireValue(byTask && typeof byTask === 'object' && !Array.isArray(byTask)
+      && Object.hasOwn(byTask, taskId), 'workspace-trust-missing-task', true);
+    const entry = byTask[taskId];
+    requireValue(entry && typeof entry === 'object' && !Array.isArray(entry)
+      && Object.keys(entry).every(key => key === 'approval' || key === 'expected'), 'workspace-trust-invalid-task', true);
+    // Only the two per-root inputs vary. Neither a shared nor a nested
+    // approval may silently fill a missing task credential.
+    delete value.by_task;
+    for (const key of ['approval', 'expected']) {
+      if (value.workspaceTrust && typeof value.workspaceTrust === 'object') delete value.workspaceTrust[key];
+      value[key] = Object.hasOwn(entry, key) ? entry[key] : undefined;
+    }
+  }
+  return value;
+}
+
+async function admitIsolationTrust(spec, context, assignments) {
+  if (spec === undefined || spec === null || spec === false) return null;
+  requireValue(spec === true || (typeof spec === 'object' && !Array.isArray(spec)), 'invalid-input');
+  if (spec?.enabled === false) return null;
+  const { assertWorkspaceTrustAdmission } = await import('./workspace-trust-gate.mjs');
+  const results = [], failures = [];
+  for (const assignment of assignments) {
+    const itemContext = typeof context === 'function' ? context(assignment) : context;
+    try {
+      results.push({ task_id: assignment.task_id, result: await assertWorkspaceTrustAdmission({
+        ...trustSpecForWorker(spec, assignment.task_id), ...itemContext, rootDir: assignment.root, workspaceRoot: assignment.root
+      }) });
+    } catch (error) {
+      failures.push({ task_id: assignment.task_id, error });
+    }
+  }
+  if (process.env.AIFHUB_ISOLATION_DEBUG === '1') {
+    console.error('[FIX:326] isolation trust', { tasks: assignments.length, denied: failures.length });
+  }
+  if (failures.length) throw failures[0].error;
+  const bindings = Object.fromEntries(results.map(({ task_id, result }) => [task_id, {
+    workspace_trust_digest: result.workspace_trust_digest,
+    workspace_trust_status: result.workspace_trust_status
+  }]));
+  const firstDenied = results.find(({ result }) => !result.admitted);
+  return {
+    workspace_trust_digest: digest(bindings),
+    workspace_trust_status: firstDenied?.result.workspace_trust_status ?? 'admitted',
+    bindings
+  };
 }
 async function reference(store, paths) { return store.references(assertAuxiliaryPaths(paths)); }
 async function savedEvidence(store, paths) {
@@ -94,7 +164,7 @@ async function unlocked(store, change) {
   for (const file of [projectLock, `.ai-factory/state/${change}/execution/write.lock`]) requireValue(await store.bytes(file) === null, 'state-locked', true);
 }
 
-async function preflight(store, input) {
+async function preflight(store, input, options = {}) {
   requireValue(!await readRecord(store, input), 'isolation-group-exists', true);
   await unlocked(store, input.change_id);
   const source = await groupAdmission(store, input), extra = input.context_paths ?? [];
@@ -128,8 +198,12 @@ async function preflight(store, input) {
   await unlocked(store, input.change_id);
   const current = await groupAdmission(store, input);
   requireValue(current.context.digest === source.context.digest && same(await identity(store), parent) && same(await worktree(store, files, current.projections), baseline) && same(await reference(store, input.preflight_paths), evidence), 'stale-preflight', true);
+  const trustResult = await admitIsolationTrust(input.workspace_trust ?? options.workspaceTrust, {
+    boundary: 'isolation', checkpoint: 'isolation_preflight', changeId: input.change_id
+  }, workers.map(w => w.assignment));
   return { schema: 'aifhub.isolated-preflight.v1', change_id: input.change_id, group_id: input.group_id, ready: true, admitted: false,
     input_digest: digest(input), context_digest: source.context.digest, worktree_digest: digest(baseline),
+    ...(trustResult ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status } : {}),
     assignments: workers.map(w => ({ task_id: w.assignment.task_id, root: w.identity.root, run_id: w.assignment.run_id, worker: w.assignment.worker, worktree_digest: digest(w.tree) })) };
 }
 
@@ -222,24 +296,33 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
     if (action === 'isolation-inspect') return view(record, state, { historical: true });
     requireValue(state.phase !== 'abandoned', 'isolation-abandoned', true);
     requireValue(!['applying', 'rejecting'].includes(state.phase), 'integration-transfer-incomplete', true);
+    const trustResult = await admitIsolationTrust(input.workspace_trust ?? options.workspaceTrust, assignment => ({
+      boundary: 'isolation', checkpoint: 'isolation_resume', changeId: input.change_id,
+      ...(record.start.bindings[assignment.task_id]?.workspace_trust_digest
+        ? { expectedConfigSetDigest: record.start.bindings[assignment.task_id].workspace_trust_digest }
+        : {})
+    }), record.start.input.assignments);
     await fresh(store, record, state);
-    return view(record, state, { resumable: state.phase !== 'closed' });
+    return view(record, state, {
+      resumable: state.phase !== 'closed',
+      ...(trustResult ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status } : {})
+    });
   }
   // Classify ultra before creating even the integration lock parent.
   if (action === 'isolation-start' || action === 'isolation-preflight') {
     const selected = await resolveExecutionSource(store, input.change_id, 'implement', input.context_paths ?? []);
     if (selected.delegated) return selected;
   }
-  if (action === 'isolation-preflight') return preflight(store, input);
+  if (action === 'isolation-preflight') return preflight(store, input, options);
   return store.lock(projectLock, async () => {
     const existing = await readRecord(store, input);
     if (action === 'isolation-start') {
       if (existing) {
-        requireValue(same(existing.start.input, input), 'conflicting-isolation-replay', true);
+        requireValue(same(existing.start.input, recordedStartInput(input)), 'conflicting-isolation-replay', true);
         return view(existing, isolationState(existing), { replay: true, historical: true });
       }
       const source = await groupAdmission(store, input);
-      const rootIdentity = await identity(store), bindings = {}, files = input.assignments.flatMap(a => a.files);
+      const rootIdentity = await identity(store), bindings = {}, files = input.assignments.flatMap(a => a.files), workers = [];
       for (const assignment of input.assignments) await validateExecutionScope(store, assignment.files, source, true);
       const baseline = await worktree(store, files, source.projections);
       for (const assignment of input.assignments) {
@@ -247,12 +330,39 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
         requireValue(assignment.dependencies.every(id => source.tasks.some(t => t.id === id && t.checked)), 'unfinished-dependency', true);
         await validateExecutionScope(store, assignment.files, source, true);
         const workerStore = await storeFor(assignment.root), workerIdentity = await identity(workerStore);
-        requireValue(workerIdentity.common === rootIdentity.common && separateRoots(workerIdentity.root, rootIdentity.root) && Object.values(bindings).every(b => separateRoots(b.identity.root, workerIdentity.root) && b.identity.git_dir !== workerIdentity.git_dir), 'isolated-worktree-required');
+        requireValue(workerIdentity.common === rootIdentity.common && separateRoots(workerIdentity.root, rootIdentity.root) && workers.every(w => separateRoots(w.identity.root, workerIdentity.root) && w.identity.git_dir !== workerIdentity.git_dir), 'isolated-worktree-required');
+        workers.push({ assignment, store: workerStore, identity: workerIdentity });
+      }
+      const trustResult = await admitIsolationTrust(input.workspace_trust ?? options.workspaceTrust, {
+        boundary: 'isolation', checkpoint: 'isolation_start', changeId: input.change_id
+      }, workers.map(w => w.assignment));
+      for (const { assignment, store: workerStore, identity: workerIdentity } of workers) {
         const workerHistory = await history(workerStore, input.change_id), run = workerHistory.runs.find(r => r.run_id === assignment.run_id);
         requireValue(run, 'missing-worker-run', true);
-        bindings[assignment.task_id] = { identity: workerIdentity, branch: run.initial_worktree.branch, run_digest: digest(run) };
+        const trustBinding = trustResult?.bindings?.[assignment.task_id]
+          ?? { workspace_trust_digest: run.workspace_trust_digest, workspace_trust_status: run.workspace_trust_status };
+        bindings[assignment.task_id] = {
+          identity: workerIdentity,
+          branch: run.initial_worktree.branch,
+          run_digest: digest(run),
+          ...(trustBinding.workspace_trust_digest !== undefined ? { workspace_trust_digest: trustBinding.workspace_trust_digest } : {}),
+          ...(trustBinding.workspace_trust_status !== undefined ? { workspace_trust_status: trustBinding.workspace_trust_status } : {})
+        };
       }
-      const record = { schema: ISOLATION_SCHEMA, start: { input: structuredClone(input), identity: rootIdentity, source: sourceRecord(source), context: source.context, baseline, bindings, preflight: await reference(store, input.preflight_paths) }, events: [] };
+      const record = {
+        schema: ISOLATION_SCHEMA,
+        start: {
+          input: recordedStartInput(input),
+          identity: rootIdentity,
+          source: sourceRecord(source),
+          context: source.context,
+          baseline,
+          bindings,
+          preflight: await reference(store, input.preflight_paths),
+          ...(trustResult ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status } : {})
+        },
+        events: []
+      };
       for (const assignment of input.assignments) await workerRecord(record, assignment, execute, true);
       await fresh(store, record, isolationState(record));
       const lifecycle = await lifecycleStore({ rootDir: store.root });

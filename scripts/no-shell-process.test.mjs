@@ -57,6 +57,7 @@ test('only .cmd/.bat use ComSpec, invalid control/path tokens fail before proces
   const direct = buildNoShellInvocation({ command: 'C:\\host.exe', args: ['&|<>^%!'], platform: 'win32' });
   assert.equal(direct.adapter, 'direct-exec-file');
   for (const arg of ['%PATH%', '!x!', '"quoted"']) assert.throws(() => buildNoShellInvocation({ command: 'C:\\host.cmd', args: [arg], platform: 'win32', comSpec: 'C:\\Windows\\System32\\cmd.exe' }), { code: 'unsafe-windows-command-token' });
+  assert.throws(() => buildNoShellInvocation({ command: 'C:/host.cmd', args: [], platform: 'win32', comSpec: 'C:/Windows/System32/WindowsPowerShell.exe' }), { code: 'invalid-comspec' });
   assert.throws(() => buildNoShellInvocation({ command: 'host\nother' }), { code: 'invalid-toolchain-token' });
   const runner = createNoShellProcessRunner({ execFileImpl() { assert.fail('must not create process'); } });
   await assert.rejects(runner({ command: 'host', stdin: Buffer.alloc(1024 * 1024 + 1) }), { code: 'input-too-large' });

@@ -28,11 +28,12 @@ const common=['change_id','run_id'], mutation=[...common,'actor','version'];
 // Composition binding rides as optional input next to context-bearing actions;
 // it never enters the budget/fingerprint identity (contract decision 13).
 const composition=['instruction_composition_digest','instruction_composition_status'];
+const trust=['workspace_trust'];
 const contracts={
   diagnostics:[[],[]],
-  start:[[...common,'task_id','owner','worker','role','scope'],['context_paths',...composition]],
-  'batch-start':[[...common,'owner','worker','role','manifest','preflight_paths'],['context_paths',...composition]],
-  resume:[common,[]], inspect:[['change_id'],['run_id']],
+  start:[[...common,'task_id','owner','worker','role','scope'],['context_paths',...composition,...trust]],
+  'batch-start':[[...common,'owner','worker','role','manifest','preflight_paths'],['context_paths',...composition,...trust]],
+  resume:[common,[...trust]], inspect:[['change_id'],['run_id']],
   checkpoint:[[...mutation,'progress'],[...composition]], result:[[...mutation,'result'],[...composition]], accept:[[...mutation,'result_digest'],[...composition]],
   'batch-seal':[[...mutation,'evidence'],[]],
   'batch-result':[[...mutation,'task_id','seal_digest','result'],[]],
@@ -98,6 +99,8 @@ function view(run) {
   // Historical records project without the fields (undefined never renders).
   if(run.instruction_composition_digest!==undefined)base.instruction_composition_digest=run.instruction_composition_digest;
   if(run.instruction_composition_status!==undefined)base.instruction_composition_status=run.instruction_composition_status;
+  if(run.workspace_trust_digest!==undefined)base.workspace_trust_digest=run.workspace_trust_digest;
+  if(run.workspace_trust_status!==undefined)base.workspace_trust_status=run.workspace_trust_status;
   if(run.kind==='batch')Object.assign(base,{items:run.items,seal_digest:run.seal?.digest??null,closure:run.closure??null});
   if(run.recovery)Object.assign(base,{recovery_id:run.recovery.recovery_id,pending_attempts:run.recovery.pending_attempts,drift:run.recovery.drift});
   return base;
@@ -142,6 +145,14 @@ async function assertInstalledReaderCanReadEvidenceOnlyRun(store, run) {
   } catch {
     requireValue(false, 'incompatible-installed-execution-reader', true);
   }
+}
+
+async function admitWorkspaceTrust(store, spec, context) {
+  if (spec === undefined || spec === null || spec === false) return null;
+  requireValue(spec === true || (typeof spec === 'object' && !Array.isArray(spec)), 'invalid-input');
+  if (spec?.enabled === false) return null;
+  const { assertWorkspaceTrustAdmission } = await import('./workspace-trust-gate.mjs');
+  return assertWorkspaceTrustAdmission({ rootDir: store.root, workspaceRoot: store.root, workspaceTrust: spec, ...context });
 }
 
 /** Local cooperative bookkeeping. Actor labels are correlation, not authentication. */
@@ -203,6 +214,8 @@ export async function executionCommand(action,input,options={}) {
           context_digest:run.context.digest,checkpoint_digest:digest(run.checkpoint.worktree),record_digest:digest(run),
           ...(run.instruction_composition_digest!==undefined?{instruction_composition_digest:run.instruction_composition_digest}:{}),
           ...(run.instruction_composition_status!==undefined?{instruction_composition_status:run.instruction_composition_status}:{}),
+          ...(run.workspace_trust_digest!==undefined?{workspace_trust_digest:run.workspace_trust_digest}:{}),
+          ...(run.workspace_trust_status!==undefined?{workspace_trust_status:run.workspace_trust_status}:{}),
           pending_attempts:(h.ledger?.attempts??[]).filter(a=>a.run_id===id && a.outcome==='pending').map(a=>a.attempt_id),
           recovery_id:run.recovery?.recovery_id??null,pending_transactions:pending.filter(p=>p.folder===folder).map(p=>p.tx.id),historical:true};
       }
@@ -233,6 +246,9 @@ export async function executionCommand(action,input,options={}) {
       const { lifecycleStore } = await import('./host-lifecycle-store.mjs');
       const lifecycle = await lifecycleStore({ rootDir: store.root });
       requireValue(!await lifecycle.findPendingPublication(finalSource, preflight.scope, snapshot), 'pending-lifecycle-publication', true);
+      const trustResult = await admitWorkspaceTrust(store, input.workspace_trust ?? options.workspaceTrust, {
+        boundary: 'execution', checkpoint: 'execution_start', changeId: change
+      });
       run={schema:RUN_SCHEMA,kind:action==='start'?'single':'batch',change_id:change,run_id:id,task_id:input.task_id??null,
         owner:input.owner,worker:input.worker,role:input.role,scope:preflight.scope,context_paths:preflight.extra,
         version:1,status:'started',lifecycle:'active',execution_state:'running',source:sourceRecord(selected),context:selected.context,
@@ -241,6 +257,7 @@ export async function executionCommand(action,input,options={}) {
       if(run.kind==='batch')Object.assign(run,{manifest:structuredClone(input.manifest),preflight:preflight.refs,items:Object.fromEntries(input.manifest.map(i=>[i.task_id,{}]))});
       if(input.instruction_composition_digest!==undefined)run.instruction_composition_digest=input.instruction_composition_digest;
       if(input.instruction_composition_status!==undefined)run.instruction_composition_status=input.instruction_composition_status;
+      if(trustResult){run.workspace_trust_digest=trustResult.workspace_trust_digest;run.workspace_trust_status=trustResult.workspace_trust_status;}
       // Setup segment 2 (#270): under-lock admission from the entry of this
       // function up to the validated worktree image, right before publish.
       // Lock waiting and the durable publication itself stay outside.
@@ -262,9 +279,17 @@ export async function executionCommand(action,input,options={}) {
     requireValue(run.schema===RUN_SCHEMA && !run.legacy,'upgrade-required',true);
     if(action==='resume') {
       requireValue(run.lifecycle!=='interrupted','run-interrupted',true);
+      const trustResult = await admitWorkspaceTrust(store, input.workspace_trust ?? options.workspaceTrust, {
+        boundary: 'execution', checkpoint: 'reload', changeId: change,
+        ...(run.workspace_trust_digest ? { expectedConfigSetDigest: run.workspace_trust_digest } : {})
+      });
       const snapshot=await current(store,run); requireValue(same(snapshot,run.checkpoint.worktree),'stale-checkpoint',true);
       if(run.seal)await freshSeal(store,run,snapshot); else await freshResult(store,run,snapshot);
-      return {...view(run),resumable:run.lifecycle==='active' && run.status==='started'};
+      return {
+        ...view(run),
+        ...(trustResult ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status } : {}),
+        resumable:run.lifecycle==='active' && run.status==='started'
+      };
     }
     const owner=['accept','batch-accept','batch-close'].includes(action); actor(run,input,owner,false);
     requireValue(action.startsWith('batch-')?run.kind==='batch':(action==='checkpoint'||run.kind==='single'),'wrong-run-kind');
@@ -354,7 +379,7 @@ export async function lifecycleFreshness(store, run) {
 }
 
 // Delivery borrows freshness from the execution owner; it never creates a result/receipt.
-export async function deliveryAdmission(store, input, { historical = false, resultRequired = true, mutating = true } = {}) {
+export async function deliveryAdmission(store, input, { historical = false, resultRequired = true, mutating = true, workspaceTrust, workspaceTrustContext } = {}) {
   await loadRuntime();
   if (mutating) {
     // An unreplayed execution journal owns the run: delivery must not create a
@@ -371,12 +396,23 @@ export async function deliveryAdmission(store, input, { historical = false, resu
   requireValue(run.kind === 'batch' ? Object.hasOwn(run.items, task) : task === run.task_id, 'unknown-or-ambiguous-task', true);
   const result = run.kind === 'batch' ? run.items[task].result : run.result;
   if (resultRequired) requireValue(result, 'delivery-result-required', true);
+  let trustResult = null;
   if (!terminal) {
+    const expectedTrust = workspaceTrustContext?.expectedConfigSetDigest ?? run.workspace_trust_digest;
+    trustResult = await admitWorkspaceTrust(store, workspaceTrust ?? input.workspace_trust, {
+      boundary: workspaceTrustContext?.boundary ?? 'execution',
+      checkpoint: workspaceTrustContext?.checkpoint ?? 'pre_dispatch',
+      changeId: run.change_id,
+      ...(expectedTrust ? { expectedConfigSetDigest: expectedTrust } : {})
+    });
     const snapshot = await current(store, run);
     if (run.kind === 'batch') await freshSeal(store, run, snapshot);
     else if (resultRequired) await freshResult(store, run, snapshot);
   }
-  return { run, result, task_id: task, historical: terminal, reservation_retained: reserves(run) };
+  return {
+    run, result, task_id: task, historical: terminal, reservation_retained: reserves(run),
+    ...(trustResult ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status } : {})
+  };
 }
 
 async function drift(store,run) {

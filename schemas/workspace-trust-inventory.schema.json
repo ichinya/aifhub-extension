@@ -1,0 +1,418 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ichinya/aifhub-extension/main/schemas/workspace-trust-inventory.schema.json",
+  "title": "WorkspaceTrustGate Native Configuration Inventory v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "normalization_version",
+    "redacted",
+    "workspace_scope_id",
+    "source_revision",
+    "policy_digest",
+    "helper_custody",
+    "sources",
+    "precedence_order",
+    "triggers",
+    "instruction_only",
+    "unsupported_or_incomplete",
+    "targets_digest",
+    "instruction_only_digest",
+    "config_set_digest",
+    "overall_status"
+  ],
+  "properties": {
+    "schema": {
+      "const": "aifhub.workspace_trust_inventory.v1"
+    },
+    "normalization_version": {
+      "const": 1
+    },
+    "redacted": {
+      "const": true
+    },
+    "workspace_scope_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "source_revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head",
+        "branch",
+        "is_git_repo"
+      ],
+      "properties": {
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{40,64}$"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 300
+        },
+        "is_git_repo": {
+          "type": "boolean"
+        }
+      }
+    },
+    "policy_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "helper_custody": {
+      "$ref": "#/$defs/HelperCustody"
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "format_id",
+          "rel_or_redacted_path",
+          "sha256",
+          "category",
+          "status",
+          "byte_length"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "managed",
+              "user",
+              "parent",
+              "project",
+              "local"
+            ]
+          },
+          "format_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "rel_or_redacted_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?:<(?:managed|user|parent)-root:[^>\\\\:*?\"|\\x00-\\x1f]+>(?:/[^\\\\:*?\"<>|\\x00-\\x1f]+)?|[^\\\\:*?\"<>|\\x00-\\x1f]+)$"
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "category": {
+            "enum": [
+              "executable_trigger",
+              "instruction_only",
+              "mixed",
+              "unknown"
+            ]
+          },
+          "status": {
+            "enum": [
+              "parsed",
+              "missing",
+              "unavailable",
+              "incomplete",
+              "unsupported",
+              "unsafe"
+            ]
+          },
+          "byte_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 67108864
+          }
+        }
+      }
+    },
+    "precedence_order": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "pattern": "^[^\\x00-\\x1f]+$"
+      }
+    },
+    "triggers": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source_ref",
+          "scope",
+          "category",
+          "auto_trigger",
+          "command_or_entrypoint",
+          "args_summary",
+          "env_keys",
+          "target_path",
+          "target_sha256",
+          "target_status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "source_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "scope": {
+            "enum": [
+              "managed",
+              "user",
+              "parent",
+              "project",
+              "local"
+            ]
+          },
+          "category": {
+            "enum": [
+              "hook",
+              "ide_task",
+              "stdio_mcp",
+              "credential_helper",
+              "dispatch_override",
+              "provider_executable",
+              "plugin",
+              "permission_rule",
+              "unknown_executable"
+            ]
+          },
+          "auto_trigger": {
+            "type": "boolean"
+          },
+          "command_or_entrypoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "args_summary": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "env_keys": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "target_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "target_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "target_status": {
+            "enum": [
+              "resolved_local",
+              "resolved_allowed_external",
+              "unresolved",
+              "dynamic",
+              "missing",
+              "unsafe",
+              "not_applicable"
+            ]
+          }
+        }
+      }
+    },
+    "instruction_only": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "scope",
+          "role",
+          "provenance_ref"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "scope": {
+            "enum": [
+              "managed",
+              "user",
+              "parent",
+              "project",
+              "local"
+            ]
+          },
+          "role": {
+            "const": "instruction_only"
+          },
+          "provenance_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          }
+        }
+      }
+    },
+    "unsupported_or_incomplete": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_ref",
+          "scope",
+          "status",
+          "code",
+          "reason"
+        ],
+        "properties": {
+          "source_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "scope": {
+            "enum": [
+              "managed",
+              "user",
+              "parent",
+              "project",
+              "local"
+            ]
+          },
+          "status": {
+            "enum": [
+              "incomplete",
+              "unsupported",
+              "unavailable",
+              "unsafe"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,119}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "targets_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "instruction_only_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "config_set_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "overall_status": {
+      "enum": [
+        "complete",
+        "incomplete",
+        "unsupported",
+        "unsafe",
+        "unavailable"
+      ]
+    }
+  },
+  "$defs": {
+    "HelperCustody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "helper_digest",
+        "expected_digest",
+        "verified"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "external-verified",
+            "self-unverified",
+            "workspace-compromised"
+          ]
+        },
+        "helper_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "expected_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
