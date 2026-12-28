@@ -20,7 +20,7 @@ AI Factory = execution runtime
 | Capability | Requirement |
 |---|---|
 | AI Factory extension install/use | `ai-factory >=2.11.0 <3.0.0` |
-| OpenSpec-native validation/archive | OpenSpec CLI `>=1.3.1 <2.4.2` |
+| OpenSpec-native validation/archive | OpenSpec CLI `>=1.3.1 <2.4.3` |
 | OpenSpec CLI runtime | Node `>=20.19.0` |
 | OpenSpec skills/commands | Not installed by this extension |
 
@@ -28,15 +28,28 @@ AI Factory-only workflows follow AI Factory's runtime support. OpenSpec validati
 
 ## Local 2.x Range Adaptation
 
-The adapter accepts stable versions in the supported range above. On Windows with Node 24.13.0 we ran the exact npm releases 2.0.0, 2.1.0 and 2.1.1 against separate disposable copies of the fixture change. Strict validation returned a valid item and JSON status identified the change. Archive with `--yes --no-color` moved the active change into the dated archive and applied its added requirement to the canonical spec while preserving the original requirement. The canonical spec contained a Purpose and a valid existing scenario. With a missing Purpose, 2.0.0 refused archive before writing the delta.
+All eight stable 2.x releases passed the local adapter checks on Windows with Node 24.13.0. The Git commits identify the source review. The npm packages were checked separately against SHA-512 integrity, SHA-1 and the contents of each tarball.
 
-We also tested OpenSpec 2.2.0, 2.3.0, 2.4.0, and 2.4.1 on Windows with strict validation and archiving, including refusal to archive an invalid change.
+| OpenSpec | Tag commit | npm Node | Release surface |
+|---|---|---|---|
+| [2.0.0](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.0.0) | [`d12c2817`](https://github.com/Fission-AI/OpenSpec/commit/d12c2817776779e06891d68230773b3bb673b106) | `>=22.12.0` | Shared skill installation, removal of `/opsx:*` commands |
+| [2.1.0](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.1.0) | [`8bd4b355`](https://github.com/Fission-AI/OpenSpec/commit/8bd4b3557b5bf1d231cd2f165b28f24e2d90a2a0) | `>=22.20.0` | Global skills and the npm Node 22.20 floor |
+| [2.1.1](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.1.1) | [`0c737dc1`](https://github.com/Fission-AI/OpenSpec/commit/0c737dc1b543249b38b0f4716816fcf493d894dd) | `>=22.20.0` | Stricter validation and safer requirement merging on archive |
+| [2.2.0](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.2.0) | [`f1cd852f`](https://github.com/Fission-AI/OpenSpec/commit/f1cd852f4edce22b8df9548a4df889172ca8ff25) | `>=22.20.0` | Upstream skill router |
+| [2.3.0](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0) | [`1cd87c4e`](https://github.com/Fission-AI/OpenSpec/commit/1cd87c4e811dbfe6f3bd380fe111aafa2fee017e) | `>=22.20.0` | Lifecycle actions |
+| [2.4.0](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.0) | [`ba2f20bb`](https://github.com/Fission-AI/OpenSpec/commit/ba2f20bb44853bdd7a1147ee390c4de89c9338c5) | `>=22.20.0` | Presets and isolated store checkouts |
+| [2.4.1](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.1) | [`28818247`](https://github.com/Fission-AI/OpenSpec/commit/288182470c89874d098609396b98ce129ff4d4ab) | `>=22.20.0` | Protection for edited global skills |
+| [2.4.2](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.4.2) | [`4f28a56a`](https://github.com/Fission-AI/OpenSpec/commit/4f28a56a994ddbcdd647c1639036ab8c8b6d62a6) | `>=22.20.0` | Explore references for change creation and project recovery |
 
-The reviewed baseline is 1.17.0. `versionOutdated` reports whether a compatible CLI is older than that baseline. A newer measured release reports `false` too.
+For each version, `scripts/openspec-compatibility-live-smoke.mjs` checks the CLI and the local shim, strict validation, change status, spec and delta JSON, apply and archive instructions. It archives a disposable change, verifies the dated directory and both applied requirements, and compares file hashes before and after a rejected archive. Maintainers can run this script from the extension source checkout with Node, passing the installed package directory first and its npm tarball second.
+
+OpenSpec owns installation, routing, lifecycle actions, presets and store selection. The adapter does not invoke skill installers or add lifecycle actions. These checks cover repo-local changes. They do not certify every store or preset configuration.
+
+The reviewed baseline is 2.4.2. `versionOutdated` is true for supported older releases, false for 2.4.2 and null for unsupported versions. Prereleases and 2.4.3 remain outside the tested range.
 
 ## OpenSpec 1.17.0 Reviewed Baseline
 
-AIFHub metadata records OpenSpec `1.17.0` as the latest reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.4.2` and the runner Node floor `>=20.19.0`. The cumulative review covers 1.16.0, 1.16.1 and 1.17.0 (compare `v1.15.0...v1.17.0`: 32 commits, 280 files); 1.16.0 and 1.16.1 are cumulative source custody checkpoints whose replay fixtures target 1.17.0 (the full live replay run stays NOTRUN until the orchestrator receipt), so the exact npm executable matrix binds 1.17.0 only.
+OpenSpec `1.17.0` remains the last reviewed 1.x release. The adapter retains the supported stable CLI range `>=1.3.1 <2.4.3` and the runner Node floor `>=20.19.0`. The cumulative review covers 1.16.0, 1.16.1 and 1.17.0 (compare `v1.15.0...v1.17.0`: 32 commits, 280 files); 1.16.0 and 1.16.1 are cumulative source custody checkpoints whose replay fixtures target 1.17.0 (the full live replay run stays NOTRUN until the orchestrator receipt), so the exact npm executable matrix binds 1.17.0 only.
 
 The npm delivery channel requires Node `>=22.12.0` for OpenSpec 1.16.0 through 2.0.0 and `>=22.20.0` for supported releases from 2.1.0 while the runner remains an `.mjs` process on Node `>=20.19.0`; on Node 20-21 hosts the compatible choices are the standalone binary channel (its own custody chain, outside the npm matrix) or staying on the compatible npm `1.15.x` line. Detection reports the npm engines as diagnostics-only `packageRequiresNode`/`packageNodeSupported` derived from the CLI version, without changing `errors[]`, `reason`, capabilities or `versionOutdated`. The marker fields are deliberately not mirrored into advisory warnings or readiness checks — read them directly from the detection result or the mode-status summary; see [the freshness guidance](#version-freshness-in-aif-analyze).
 
@@ -48,7 +61,7 @@ The [1.17.0 audit](openspec-1.17.0-audit.md) records the three independent Git/n
 
 ## OpenSpec 1.15.0 Reviewed Baseline
 
-AIFHub metadata records OpenSpec `1.15.0` as the previous reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.4.2`.
+AIFHub metadata records OpenSpec `1.15.0` as the previous reviewed upstream baseline while keeping the supported stable CLI range `>=1.3.1 <2.4.3`.
 
 - Baseline `1.3.1` is the first supported and reviewed release.
 - Reviewed stable releases: `1.3.1`, `1.4.0`, `1.4.1`, `1.5.0`, `1.6.0`, `1.7.0`, `1.8.0`, `1.9.0`, `1.10.0`, `1.11.0`, `1.12.0`, `1.13.0`, `1.13.1`, `1.13.2`, `1.14.0`, `1.14.1`, `1.14.2`, `1.14.3`, `1.15.0`, `1.16.0`, `1.16.1`, `1.17.0`.
@@ -402,9 +415,24 @@ AI Factory 2.19 adds upstream-owned browser replay evidence under the same branc
 
 Branch-scoped `qa-check.md` and `browser-replay/` artifacts are not change-scoped AIFHub evidence. They cannot by themselves satisfy `/aif-verify`, `/aif-done`, `coverage.json`, rules evidence, `done-readiness.json`, `done.md`, or `openspec-archive.json`; no implicit bridge is registered.
 
+## AI Factory 2.25 Reviewed Release
+
+| Release | Annotated tag | Commit and npm gitHead | Consumer target |
+|---|---|---|---|
+| [2.24.0](https://github.com/lee-to/ai-factory/releases/tag/2.24.0) | `e2236babf540c2ed2a39cddcca2fcb56aa2f7bc7` | `cd7c4b544e456366c1d65c7f30e387797326856b` | `v224` |
+| [2.25.0](https://github.com/lee-to/ai-factory/releases/tag/2.25.0) | `933adc376d331e616a7099f98c21409a0ac0d249` | `a43c06e72fe760c42475fd285daba7ee68e36a65` | `v225` |
+
+The schema URL now names 2.25.0. Both packages retain Git blob `a3d42681f43f644c4f01d2daf80e56a01d1893aa` and the same requirement gate in `skills/aif-implement/references/IMPLEMENT-TASK.md`. The offline core test accepts separate `AIFHUB_TEST_AI_FACTORY_224_ROOT` and `AIFHUB_TEST_AI_FACTORY_225_ROOT` paths to check the published packages.
+
+- **Installation.** 2.24 adds transformer reconciliation for ZCode. AI Factory owns generated commands, shared skill migration, architecture options and Swarm. AIFHub reads the installed skills directory from the ledger. Swarm progress cannot accept an AIFHub task or finalize a change.
+- **Codex.** The installed skill uses `$aif-*` invocations. The consumer test renders expected Codex bytes from the upstream source before comparing each installed skill without its injection. Reference examples inside `aif-gate-result` fences preserve their protocol commands. Missing references, changed text and edited protocol commands fail the comparison.
+- **Updates.** AI Factory rewrites `.ai-factory.json` using its supported fields. For 2.23–2.25 the smoke test saves a manual dispatch preference and a plan agent with a timeout. It checks these fields after both updates and separately checks unknown YAML settings in `.ai-factory/config.yaml`. Keep custom settings outside the generated JSON ledger.
+- **Managed agents.** The consumer compares each TOML file with its source and verifies the ledger digests using AI Factory's path and file bytes. The targeted update starts from a tracked older version. AI Factory preserves local edits even with `--force`.
+- **Review and planning.** Explicit `/aif-improve +check` in Codex inherits session permissions. Configuration alone does not dispatch the validator. In 2.25, when automatic validation is unavailable, an unverified Suggestion yields a warning and an unverified Critical finding blocks review. The upstream review, risk-based test guidance, logging levels and model selection remain under AI Factory control. AIFHub keeps its own evidence and acceptance checks.
+
 ## AI Factory 2.23 Reviewed Release
 
-Reviewed baseline: опубликованный тег [`2.23.0`](https://github.com/lee-to/ai-factory/releases/tag/2.23.0) — **первый аннотированный тег линейки**: tag object `38190bbc253cf99bf70d612941eb9020e1b3bb3e` разыменовывается в commit `eabdfe9c8015e07ac7334bb9a66c262d94034d08`, matching the npm `ai-factory@2.23.0` `gitHead` (2.20.0/2.21.0/2.22.0 — lightweight-теги на коммитах). Range `2.22.0...2.23.0`: **8 commits and 46 changed files** (+1573/−30, per-file `git diff` на exact tag, без суммирования с 275 файлами фазы 2.22). Дата review: 2026-11-11. Ре-аудит выполнен на чистом built exact-tag дереве (`upstream-roots/ai-factory-2.23.0`, checkout = разыменованный annotated tag). Историческая фраза «Upstream already publishes tag 2.23.0, which stays out of scope» относилась к первоначальному 2.22-review и в этой фазе квалифицирована в ledger минимальной вставкой; настоящая секция — review published 2.23.0. Диапазон `>=2.11.0 <3.0.0` и ultra boundary `>=2.18.0` не изменены.
+Историческая проверка тега [`2.23.0`](https://github.com/lee-to/ai-factory/releases/tag/2.23.0) — **первый аннотированный тег линейки**: tag object `38190bbc253cf99bf70d612941eb9020e1b3bb3e` разыменовывается в commit `eabdfe9c8015e07ac7334bb9a66c262d94034d08`, matching the npm `ai-factory@2.23.0` `gitHead` (2.20.0/2.21.0/2.22.0 — lightweight-теги на коммитах). Range `2.22.0...2.23.0`: **8 commits and 46 changed files** (+1573/−30, per-file `git diff` на exact tag, без суммирования с 275 файлами фазы 2.22). Дата review: 2026-11-11. Ре-аудит выполнен на чистом built exact-tag дереве (`upstream-roots/ai-factory-2.23.0`, checkout = разыменованный annotated tag). Историческая фраза «Upstream already publishes tag 2.23.0, which stays out of scope» относилась к первоначальному 2.22-review и в этой фазе квалифицирована в ledger минимальной вставкой; настоящая секция — review published 2.23.0. Диапазон `>=2.11.0 <3.0.0` и ultra boundary `>=2.18.0` не изменены.
 
 ### AI Factory 2.23 surface audit
 
@@ -755,8 +783,8 @@ openspec:
   canValidate: boolean
   canArchive: boolean
   version: string | null
-  supportedRange: ">=1.3.1 <2.4.2"
-  latestReviewedVersion: "1.17.0"
+  supportedRange: ">=1.3.1 <2.4.3"
+  latestReviewedVersion: "2.4.2"
   versionOutdated: boolean | null
   requiresNode: ">=20.19.0"
 ```
@@ -802,7 +830,7 @@ Filesystem-based artifact discovery, planning, and context loading continue with
 
 When Node is below `>=20.19.0`, the CLI is treated as unavailable for validate/archive capabilities even if an `openspec` command exists.
 
-When `detectOpenSpec()` reports `reason: unsupported-version`, update or reinstall OpenSpec CLI to `>=1.3.1 <2.4.2`. This remains degraded capability for bootstrap and planning unless a command-specific policy requires CLI availability.
+When `detectOpenSpec()` reports `reason: unsupported-version`, update or reinstall OpenSpec CLI to `>=1.3.1 <2.4.3`. This remains degraded capability for bootstrap and planning unless a command-specific policy requires CLI availability.
 
 ## Prompt Assets and Runtime Integration
 

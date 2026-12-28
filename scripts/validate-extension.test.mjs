@@ -19,8 +19,8 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 
-const UPSTREAM_SCHEMA_URL = 'https://raw.githubusercontent.com/lee-to/ai-factory/2.23.0/schemas/extension.schema.json';
-// Reviewed release 2.23.0 binds its exact upstream schema blob; local schemas/extension.schema.json
+const UPSTREAM_SCHEMA_URL = 'https://raw.githubusercontent.com/lee-to/ai-factory/2.25.0/schemas/extension.schema.json';
+// Reviewed release 2.25.0 binds its exact upstream schema blob; local schemas/extension.schema.json
 // must stay byte-identical (issue #290; the historical 2.20.0 blob a82b8a0b… remains a ledger record).
 const UPSTREAM_SCHEMA_BLOB_SHA1 = 'a3d42681f43f644c4f01d2daf80e56a01d1893aa';
 const AIFHUB_SCHEMA_PATH = './schemas/aifhub-extension.schema.json';
@@ -88,16 +88,16 @@ function validAifhubMetadata(extra = {}) {
       },
       openspec: {
         url: 'https://github.com/Fission-AI/OpenSpec',
-        version: '1.17.0',
+        version: '2.4.2',
         baselineVersion: '1.3.1',
-        supportedRange: '>=1.3.1 <2.4.2',
-        reviewedStableVersions: ['1.3.1', '1.4.0', '1.4.1', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.13.1', '1.13.2', '1.14.0', '1.14.1', '1.14.2', '1.14.3', '1.15.0', '1.16.0', '1.16.1', '1.17.0'],
+        supportedRange: '>=1.3.1 <2.4.3',
+        reviewedStableVersions: ['1.3.1', '1.4.0', '1.4.1', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.13.1', '1.13.2', '1.14.0', '1.14.1', '1.14.2', '1.14.3', '1.15.0', '1.16.0', '1.16.1', '1.17.0', '2.0.0', '2.1.0', '2.1.1', '2.2.0', '2.3.0', '2.4.0', '2.4.1', '2.4.2'],
         reviewedPrereleaseVersions: ['1.6.0-beta.1'],
         lastSync: '2026-09-01',
         optional: true,
         requiresNode: '>=20.19.0',
         mode: 'optional-cli-adapter',
-        notes: 'Validated against upstream OpenSpec 1.17.0; AIFHub remains adapter-only.'
+        notes: 'Validated against upstream OpenSpec 2.4.2; AIFHub remains adapter-only.'
       }
     },
     ...extra
@@ -167,12 +167,12 @@ describe('validate-extension.mjs', () => {
     assert.equal(releaseAcceptancePass, true, 'advisory exit must not change the mandatory PASS boolean');
   });
 
-  it('keeps the OpenSpec 1.17.0 manifest, runner and immutable compatibility constraints atomic', async () => {
+  it('keeps the OpenSpec 2.4.2 manifest, runner and immutable compatibility constraints atomic', async () => {
     const metadata = JSON.parse(await readFile(join(REPO_ROOT, 'aifhub-extension.json'), 'utf-8'));
     const openspec = metadata.sources.openspec;
 
-    assert.equal(openspec.version, '1.17.0', 'sources.openspec.version');
-    assert.equal(OPENSPEC_LATEST_REVIEWED_VERSION, '1.17.0', 'runner reviewed baseline');
+    assert.equal(openspec.version, '2.4.2', 'sources.openspec.version');
+    assert.equal(OPENSPEC_LATEST_REVIEWED_VERSION, '2.4.2', 'runner reviewed baseline');
     assert.equal(openspec.version, OPENSPEC_LATEST_REVIEWED_VERSION, 'manifest/runner reviewed baseline');
     assert.deepEqual(openspec.reviewedStableVersions, [
       '1.3.1',
@@ -196,22 +196,23 @@ describe('validate-extension.mjs', () => {
       '1.15.0',
       '1.16.0',
       '1.16.1',
-      '1.17.0'
+      '1.17.0',
+      '2.0.0', '2.1.0', '2.1.1', '2.2.0', '2.3.0', '2.4.0', '2.4.1', '2.4.2'
     ], 'ordered reviewed stable ledger');
     assert.equal(openspec.baselineVersion, '1.3.1');
-    assert.equal(openspec.supportedRange, '>=1.3.1 <2.4.2');
+    assert.equal(openspec.supportedRange, '>=1.3.1 <2.4.3');
     assert.equal(OPENSPEC_SUPPORTED_RANGE, openspec.supportedRange);
     assert.deepEqual(openspec.reviewedPrereleaseVersions, ['1.6.0-beta.1']);
     assert.equal(openspec.requiresNode, '>=20.19.0');
     assert.equal(OPENSPEC_NODE_RANGE, openspec.requiresNode);
   });
 
-  it('keeps the local extension schema byte-identical to the reviewed 2.23.0 upstream blob', async () => {
+  it('keeps the local extension schema byte-identical to the reviewed 2.25.0 upstream blob', async () => {
     const schema = await readFile(join(REPO_ROOT, 'schemas/extension.schema.json'));
     assert.equal(
       createHash('sha1').update(`blob ${schema.length}\0`).update(schema).digest('hex'),
       UPSTREAM_SCHEMA_BLOB_SHA1,
-      'local schemas/extension.schema.json must byte-match the pinned upstream 2.23.0 blob'
+      'local schemas/extension.schema.json must byte-match the pinned upstream 2.25.0 blob'
     );
   });
 
@@ -382,8 +383,8 @@ describe('validate-extension.mjs', () => {
     const parsed = JSON.parse(validAifhubMetadata());
     // Advance past the runner diagnostic with an order-valid ledger entry so the
     // exit isolates the runner-mismatch property, not a ledger-order violation.
-    parsed.sources.openspec.version = '1.17.1';
-    parsed.sources.openspec.reviewedStableVersions.push('1.17.1');
+    parsed.sources.openspec.version = '2.4.3';
+    parsed.sources.openspec.reviewedStableVersions.push('2.4.3');
     await writeValidProject({ metadata: JSON.stringify(parsed) });
 
     const code = await runValidatorExitCode(tmpDir);

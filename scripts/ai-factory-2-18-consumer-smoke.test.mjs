@@ -110,6 +110,10 @@ function releaseSentinelsForVersion(version) {
   return key ? RELEASE_SENTINELS_BY_TARGET[key] : null;
 }
 
+function supportsSharedSkills(version) {
+  return Boolean(releaseSentinelsForVersion(version)) && version !== EXPECTED_AI_FACTORY_VERSIONS.v219;
+}
+
 function fakeImplementBase(version) {
   const base = [
     '---',
@@ -159,6 +163,7 @@ function fakeImplementReference(version) {
     '---',
     '',
     '# Implement task',
+    ...(version === '2.25.0' ? ['Use /aif-verify. See skills/aif-verify.', '```aif-gate-result', '{"command":"/aif-fix"}', '```'] : []),
     '',
     implementFixtureShape === 'skill-only' || implementFixtureShape === 'other-reference' || implementFixtureShape === 'injection-only'
       ? '3.1.1: gate removed'
@@ -180,6 +185,7 @@ function fakeReviewBase(version) {
     '# aif-review',
     '',
     'Language: `en` (English)',
+    ...(version === '2.25.0' ? ['Review with /aif-review.'] : []),
     REVIEW_UPSTREAM_SENTINEL,
     ''
   ].join('\n');
@@ -214,8 +220,7 @@ async function createFakeToolchain(root, key, version) {
     const gate = `**3.1.1: ${AI_FACTORY_2220_RELEASE_SENTINELS.implementReconciliationGate}**`;
     await writeFixture(packageRoot, 'skills/aif-implement/references/OTHER.md', `${gate}\n`);
   }
-  if ([EXPECTED_AI_FACTORY_VERSIONS.v219, EXPECTED_AI_FACTORY_VERSIONS.v220, EXPECTED_AI_FACTORY_VERSIONS.v222,
-    EXPECTED_AI_FACTORY_VERSIONS.v223].includes(version)) {
+  if (releaseSentinelsForVersion(version)) {
     await writeFixture(
       packageRoot,
       'skills/aif-qa-check/SKILL.md',
@@ -250,7 +255,7 @@ async function ensureBaseSkill(projectDir, skillName, version, skillsDir = '.cod
   await writeFixture(
     projectDir,
     `${skillsDir}/${skillName}/SKILL.md`,
-    content
+    version === '2.25.0' ? content.replace('with /aif-review.', 'with $aif-review.') : content
   );
   if (skillName === 'aif-implement') {
     // Model the real installer copying the implement references architecture:
@@ -260,7 +265,7 @@ async function ensureBaseSkill(projectDir, skillName, version, skillsDir = '.cod
     const sentinels = releaseSentinelsForVersion(version);
     if (reference !== null && sentinels) {
       const gateRelative = sentinels.implementGateUpstreamPath.split('/').slice(1).join('/');
-      await writeFixture(projectDir, `${skillsDir}/${gateRelative}`, reference);
+      await writeFixture(projectDir, `${skillsDir}/${gateRelative}`, reference.replace('Use /aif-verify.', 'Use $aif-verify.'));
     }
   }
 }
@@ -320,7 +325,7 @@ async function installFakeExtension(projectDir, sourceRoot) {
     const target = path.join(projectDir, codex.agentsDir, agentFile.target);
     await mkdir(path.dirname(target), { recursive: true });
     await cp(source, target, { force: true });
-    const digest = await hashFile(source);
+    const digest = sha256(Buffer.concat([Buffer.from(`path:${agentFile.target}\n`), await readFile(source), Buffer.from('\n')]));
     if (!codex.installedAgentFiles.includes(agentFile.target)) codex.installedAgentFiles.push(agentFile.target);
     codex.agentFileSources[agentFile.target] = {
       kind: 'extension',
@@ -358,8 +363,7 @@ async function fakeInit(projectDir, version, cliArgs, manifest) {
   const selectedSkills = requested === 'all'
     ? [...new Set([...injectionTargets, 'aif-loop', ...(aiFactoryVersionIncludesTransfer(version) ? ['aif-transfer'] : [])])].sort()
     : requested.split(',').filter(Boolean).sort();
-  const shared = (version === EXPECTED_AI_FACTORY_VERSIONS.v220 || version === EXPECTED_AI_FACTORY_VERSIONS.v222
-    || version === EXPECTED_AI_FACTORY_VERSIONS.v223)
+  const shared = supportsSharedSkills(version)
     && await stat(path.join(projectDir, '.agents')).then(s => s.isDirectory()).catch(() => false);
   const skillsDir = shared ? '.agents/skills' : '.codex/skills';
   for (const skillName of selectedSkills) await ensureBaseSkill(projectDir, skillName, version, skillsDir);
@@ -450,8 +454,7 @@ function createFakeExecutor({
       const ledgerPath = path.join(request.cwd, '.ai-factory.json');
       const ledger = await readJson(ledgerPath);
       ledger.version = version;
-      if ((version === EXPECTED_AI_FACTORY_VERSIONS.v220 || version === EXPECTED_AI_FACTORY_VERSIONS.v222
-        || version === EXPECTED_AI_FACTORY_VERSIONS.v223)
+      if (supportsSharedSkills(version)
         && await stat(path.join(request.cwd, '.agents')).then(s => s.isDirectory()).catch(() => false)) {
         const codex = ledger.agents.find(a => a.id === 'codex');
         if (codex.skillsDir !== '.agents/skills') {
@@ -485,6 +488,11 @@ function createFakeExecutor({
     ) {
       if (!targetedNoop) {
         const ledger = await readJson(path.join(request.cwd, '.ai-factory.json'));
+        const codex = ledger.agents.find(agent => agent.id === 'codex');
+        const target = manifest.agentFiles.find(file => file.runtime === 'codex').target;
+        const bytes = await readFile(path.join(request.cwd, codex.agentsDir, target));
+        const digest = sha256(Buffer.concat([Buffer.from(`path:${target}\n`), bytes, Buffer.from('\n')]));
+        assert.deepEqual(codex.managedAgentFiles[target], { sourceHash: digest, installedHash: digest });
         const record = ledger.extensions.find((entry) => entry.name === 'aifhub-extension');
         await installFakeExtension(request.cwd, record.source);
         await mutateInstalledInjection?.({ projectDir: request.cwd, stage: 'targeted-update' });
@@ -761,7 +769,7 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
     assert.equal(EXPECTED_AI_FACTORY_VERSIONS.v218Boundary, '2.18.0');
     assert.equal(EXPECTED_AI_FACTORY_VERSIONS.v218, '2.18.1');
     assert.equal(EXPECTED_AI_FACTORY_VERSIONS.v219, '2.19.0');
-    assert.deepEqual([...CONSUMER_TARGET_KEYS], ['v218', 'v219', 'v220', 'v222', 'v223']);
+    assert.deepEqual([...CONSUMER_TARGET_KEYS], ['v218', 'v219', 'v220', 'v222', 'v223', 'v224', 'v225']);
     assert.equal(EXPECTED_AI_FACTORY_VERSIONS.v220, '2.20.0');
     assert.equal(EXPECTED_AI_FACTORY_VERSIONS.v222, '2.22.0');
     assert.equal(EXPECTED_AI_FACTORY_VERSIONS.v223, '2.23.0');
@@ -783,53 +791,57 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
     assert.equal(aiFactoryVersionIncludesTransfer('latest'), false);
   });
 
-  it('runs the same consumer contracts against an injected 2.23.0 target toolchain', async () => {
-    const harness = await createHarness({ target: 'v223' });
-    const result = await runAiFactory218ConsumerSmoke({
-      toolchains: harness.toolchains,
-      extensionRoot: REPO_ROOT,
-      runner: harness.runner,
-      workspaceFactory: harness.workspaceFactory,
-      timeoutMs: 5_000,
-      evidence: 'deterministic'
+  for (const [target, version] of [['v223', '2.23.0'], ['v224', '2.24.0'], ['v225', '2.25.0']]) {
+    it(`runs the same consumer contracts against an injected ${version} target toolchain`, async () => {
+      const harness = await createHarness({ target });
+      const result = await runAiFactory218ConsumerSmoke({
+        toolchains: harness.toolchains,
+        extensionRoot: REPO_ROOT,
+        runner: harness.runner,
+        workspaceFactory: harness.workspaceFactory,
+        timeoutMs: 5_000,
+        evidence: 'deterministic'
+      });
+
+      assert.equal(result.status, SMOKE_STATUS.PASS, `failure=${JSON.stringify(result.failure ?? null)}`);
+      assert.equal(result.versions.v217.reported, '2.17.0');
+      assert.equal(result.versions[target].expected, version);
+      assert.equal(result.versions[target].reported, version);
+      assert.equal(result.flows.cleanInstall.version, version);
+      assert.equal(result.flows.globalUpdate.toVersion, version);
+      assert.equal(result.flows.cleanInstall.status, SMOKE_STATUS.PASS);
+      assert.equal(result.flows.globalUpdate.status, SMOKE_STATUS.PASS);
+      assert.equal(result.flows.targetedUpdate.status, SMOKE_STATUS.PASS);
+      assert.ok(result.events.some((entry) => entry.step === `init-${version.slice(0, -2)}`), `${target} init event`);
+      for (const flow of ['cleanInstall', 'globalUpdate', 'targetedUpdate']) {
+        assert.equal(result.flows[flow].upstreamExplore.upstreamVersion, version);
+        assert.equal(result.flows[flow].upstreamExplore.injectionMarkerCount, 1);
+        assert.equal(result.flows[flow].upstreamImplement.upstreamVersion, version);
+        assert.equal(result.flows[flow].upstreamImplement.injectionMarkerCount, 1);
+        // Path-aware binding carried over from 2.22.0: the gate lives in the
+        // pinned reference, the conflict token stays on SKILL.md, and the
+        // installed consumer copy of the reference is verified in every flow.
+        assert.equal(result.flows[flow].upstreamImplement.reconciliationGatePath, 'skills/aif-implement/references/IMPLEMENT-TASK.md');
+        assert.equal(result.flows[flow].upstreamImplement.reconciliationGateCount, 1);
+        assert.ok(result.flows[flow].upstreamImplement.installedGateDigest, 'installed gate reference must be verified and recorded');
+        assert.ok(result.flows[flow].upstreamImplement.conflictTokenCount >= 1);
+        assert.ok(result.flows[flow].releaseSurface.browserReplayCount >= 1);
+        assert.equal(result.flows[flow].releaseSurface.warmupSkillPresent, true);
+      }
     });
+  }
 
-    assert.equal(result.status, SMOKE_STATUS.PASS, `failure=${JSON.stringify(result.failure ?? null)}`);
-    assert.equal(result.versions.v217.reported, '2.17.0');
-    assert.equal(result.versions.v223.expected, '2.23.0');
-    assert.equal(result.versions.v223.reported, '2.23.0');
-    assert.equal(result.flows.cleanInstall.version, '2.23.0');
-    assert.equal(result.flows.globalUpdate.toVersion, '2.23.0');
-    assert.equal(result.flows.cleanInstall.status, SMOKE_STATUS.PASS);
-    assert.equal(result.flows.globalUpdate.status, SMOKE_STATUS.PASS);
-    assert.equal(result.flows.targetedUpdate.status, SMOKE_STATUS.PASS);
-    assert.ok(result.events.some((entry) => entry.step === 'init-2.23'), 'v223 target must record the init-2.23 step');
-    for (const flow of ['cleanInstall', 'globalUpdate', 'targetedUpdate']) {
-      assert.equal(result.flows[flow].upstreamExplore.upstreamVersion, '2.23.0');
-      assert.equal(result.flows[flow].upstreamExplore.injectionMarkerCount, 1);
-      assert.equal(result.flows[flow].upstreamImplement.upstreamVersion, '2.23.0');
-      assert.equal(result.flows[flow].upstreamImplement.injectionMarkerCount, 1);
-      // Path-aware binding carried over from 2.22.0: the gate lives in the
-      // pinned reference, the conflict token stays on SKILL.md, and the
-      // installed consumer copy of the reference is verified in every flow.
-      assert.equal(result.flows[flow].upstreamImplement.reconciliationGatePath, 'skills/aif-implement/references/IMPLEMENT-TASK.md');
-      assert.equal(result.flows[flow].upstreamImplement.reconciliationGateCount, 1);
-      assert.ok(result.flows[flow].upstreamImplement.installedGateDigest, 'installed gate reference must be verified and recorded');
-      assert.ok(result.flows[flow].upstreamImplement.conflictTokenCount >= 1);
-      assert.ok(result.flows[flow].releaseSurface.browserReplayCount >= 1);
-      assert.equal(result.flows[flow].releaseSurface.warmupSkillPresent, true);
-    }
-  });
-
-  for (const shape of ['installed-reference-missing', 'installed-reference-drift']) {
-    it('rejects a broken installed v223 gate reference: ' + shape, async () => {
+  for (const shape of ['installed-reference-missing', 'installed-reference-drift', 'wire-command-drift']) {
+    it('rejects a broken installed v225 gate reference: ' + shape, async () => {
       const harness = await createHarness({
-        target: 'v223',
+        target: 'v225',
         mutateInstalledReference: async ({ projectDir }) => {
           const codex = (await readJson(path.join(projectDir, '.ai-factory.json'))).agents.find(a => a.id === 'codex');
           const installed = path.join(projectDir, codex.skillsDir, 'aif-implement', 'references', 'IMPLEMENT-TASK.md');
           if (shape === 'installed-reference-missing') {
             await rm(installed, { force: true });
+          } else if (shape === 'wire-command-drift') {
+            await writeFile(installed, (await readFile(installed, 'utf8')).replace('/aif-fix', '$aif-fix'));
           } else {
             await writeFile(installed, (await readFile(installed, 'utf8')).replace('3.1.1', '3.1.2'), 'utf8');
           }
@@ -851,6 +863,53 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
       );
     });
   }
+
+  it('detects a lost dispatch preference after the AI Factory update', async () => {
+    const harness = await createHarness({
+      target: 'v224',
+      mutateInstalledReference: async ({ projectDir, stage }) => {
+        if (stage !== 'global-update') return;
+        const file = path.join(projectDir, '.ai-factory.json');
+        const ledger = await readJson(file);
+        delete ledger.phases;
+        await writeJson(file, ledger);
+      }
+    });
+    const result = await runAiFactory218ConsumerSmoke({
+      toolchains: harness.toolchains,
+      extensionRoot: REPO_ROOT,
+      runner: harness.runner,
+      workspaceFactory: harness.workspaceFactory,
+      timeoutMs: 5_000,
+      evidence: 'deterministic'
+    });
+    assert.equal(result.status, SMOKE_STATUS.FAIL);
+    assert.equal(result.failure.code, 'ledger-preference-changed');
+  });
+
+  it('rejects a raw TOML digest in the managed Codex file ledger even when the file matches', async () => {
+    const harness = await createHarness({
+      target: 'v225',
+      mutateInstalledReference: async ({ projectDir }) => {
+        const file = path.join(projectDir, '.ai-factory.json');
+        const ledger = await readJson(file);
+        const codex = ledger.agents.find(agent => agent.id === 'codex');
+        const [target] = Object.keys(codex.managedAgentFiles);
+        codex.managedAgentFiles[target].installedHash = await hashFile(path.join(projectDir, codex.agentsDir, target));
+        await writeJson(file, ledger);
+      }
+    });
+    const result = await runAiFactory218ConsumerSmoke({
+      toolchains: harness.toolchains,
+      extensionRoot: REPO_ROOT,
+      runner: harness.runner,
+      workspaceFactory: harness.workspaceFactory,
+      timeoutMs: 5_000,
+      evidence: 'deterministic'
+    });
+    assert.equal(result.status, SMOKE_STATUS.FAIL);
+    assert.equal(result.failure.code, 'managed-agent-ledger-mismatch');
+  });
 
   it('runs the v223 consumer contracts through the shared .agents/skills route', async () => {
     const harness = await createHarness({ target: 'v223', sharedCodex: true });
@@ -874,9 +933,9 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
     }
   });
 
-  it('rejects two bound consumer target toolchains including v223 before any project mutation', async () => {
-    const harness = await createHarness({ target: 'v220' });
-    harness.toolchains.v223 = await createFakeToolchain(harness.root, 'v223', EXPECTED_AI_FACTORY_VERSIONS.v223);
+  it('rejects two bound consumer target toolchains including v225 before any project mutation', async () => {
+    const harness = await createHarness({ target: 'v224' });
+    harness.toolchains.v225 = await createFakeToolchain(harness.root, 'v225', EXPECTED_AI_FACTORY_VERSIONS.v225);
     const result = await runAiFactory218ConsumerSmoke({
       toolchains: harness.toolchains,
       extensionRoot: REPO_ROOT,
@@ -889,7 +948,7 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
     assert.equal(result.status, SMOKE_STATUS.NOT_RUN);
     assert.equal(result.failure.flow, 'preflight');
     assert.equal(result.failure.code, 'ambiguous-target-toolchain');
-    assert.deepEqual(result.failure.details, { candidates: ['v220', 'v223'] });
+    assert.deepEqual(result.failure.details, { candidates: ['v224', 'v225'] });
     assert.equal(harness.trace.some((entry) => entry.type === 'workspace'), false);
     assert.equal(harness.runner.calls.length, 0);
   });
@@ -1169,7 +1228,7 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
     assert.equal(result.status, SMOKE_STATUS.NOT_RUN);
     assert.equal(result.failure.flow, 'preflight');
     assert.equal(result.failure.code, 'missing-target-toolchain');
-    assert.deepEqual(result.failure.details, { candidates: ['v218', 'v219', 'v220', 'v222', 'v223'] });
+    assert.deepEqual(result.failure.details, { candidates: ['v218', 'v219', 'v220', 'v222', 'v223', 'v224', 'v225'] });
     assert.equal(harness.trace.some((entry) => entry.type === 'workspace'), false);
     assert.equal(harness.runner.calls.length, 0);
   });

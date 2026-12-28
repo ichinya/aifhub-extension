@@ -2,7 +2,7 @@
 name: aif-analyze
 description: Bootstrap project context. Resolves localization and stack, creates/updates config.yaml, rules/base.md, and REVIEW.md, then checks DESCRIPTION and guides core skill execution.
 allowed-tools: Read Write Edit Glob Grep Bash(mkdir *) Bash(ai-factory aifhub-analyze-config-diff *) Bash(ai-factory aifhub-review-policy *) Bash(ai-factory aifhub-memory-tools *) Bash(ai-factory aifhub-mode status --json) Bash(node --input-type=module -e *openspec-runner.mjs*) Bash(rg --version) Bash(uv --version) Bash(graphify --version) Bash(graphify --help) Bash(codex-agent-mem-policy --help) Bash(codex-agent-mem-smoke --help) Bash(codegraph --version) Bash(codegraph --help) Bash(codegraph status) Bash(ctx7 --version) Bash(npx --no-install ctx7 --help) Bash(openspec init --tools none) Skill AskUserQuestion Questions
-version: 0.23.0
+version: 0.24.0
 author: ichi
 ---
 
@@ -437,8 +437,8 @@ openspec:
   canValidate: boolean
   canArchive: boolean
   version: string | null
-  supportedRange: ">=1.3.1 <2.4.2"
-  latestReviewedVersion: "1.17.0"
+  supportedRange: ">=1.3.1 <2.4.3"
+  latestReviewedVersion: "2.4.2"
   versionOutdated: boolean | null
   requiresNode: ">=20.19.0"
   nodeSupported: boolean
@@ -460,7 +460,7 @@ openspec:
 - When `versionOutdated: null`, do not invent a freshness verdict; follow the missing, unsupported, or version-detection guidance below.
 - If the OpenSpec CLI is missing or unsupported, continue bootstrap with `canValidate: false` and `canArchive: false`.
 - Missing or unsupported OpenSpec CLI is a degraded capability state, not a bootstrap failure.
-- If `reason` is `unsupported-version`, recommend installing or updating OpenSpec CLI to `>=1.3.1 <2.4.2`.
+- If `reason` is `unsupported-version`, recommend installing or updating OpenSpec CLI to `>=1.3.1 <2.4.3`.
 - If `reason` is `unsupported-node`, recommend using Node `>=20.19.0` for OpenSpec validation/archive.
 - If `scripts/openspec-runner.mjs` is missing, report that capability detection is unavailable and continue with degraded capability values.
 

@@ -34,9 +34,11 @@ export const EXPECTED_AI_FACTORY_VERSIONS = Object.freeze({
   v219: '2.19.0',
   v220: '2.20.0',
   v222: '2.22.0',
-  v223: '2.23.0'
+  v223: '2.23.0',
+  v224: '2.24.0',
+  v225: '2.25.0'
 });
-export const CONSUMER_TARGET_KEYS = Object.freeze(['v218', 'v219', 'v220', 'v222', 'v223']);
+export const CONSUMER_TARGET_KEYS = Object.freeze(['v218', 'v219', 'v220', 'v222', 'v223', 'v224', 'v225']);
 export const AI_FACTORY_RELEASE_SENTINELS = Object.freeze({
   implementReconciliationGate: 'Run the requirement consistency gate',
   implementConflictToken: 'ERROR [requirement-conflict]',
@@ -62,7 +64,10 @@ export const RELEASE_SENTINELS_BY_TARGET = Object.freeze({
   v219: AI_FACTORY_RELEASE_SENTINELS,
   v220: AI_FACTORY_RELEASE_SENTINELS,
   v222: AI_FACTORY_2220_RELEASE_SENTINELS,
-  v223: AI_FACTORY_2230_RELEASE_SENTINELS
+  v223: AI_FACTORY_2230_RELEASE_SENTINELS,
+  // The reconciliation gate stays in IMPLEMENT-TASK.md through 2.25.
+  v224: AI_FACTORY_2220_RELEASE_SENTINELS,
+  v225: AI_FACTORY_2220_RELEASE_SENTINELS
 });
 export const AI_FACTORY_2181_EXPLORE_SENTINELS = Object.freeze({
   coherenceHeading: '#### Research Coherence Gate (all persisted modes)',
@@ -721,6 +726,23 @@ async function inspectInjectionContracts(projectDir, manifest, flow) {
   return { count: entries.length, digest: stableJsonDigest(entries), entries };
 }
 
+// Codex writes runtime invocations into skills and references. Derive the
+// expected installed copy from source only, so a partially rewritten file or
+// a changed wire command still fails the byte comparison.
+function codexBytes(bytes, toolchain, reference = false) {
+  if (!['v223', 'v224', 'v225'].includes(toolchain.key)) return bytes;
+  const source = bytes.toString('utf8');
+  const invocation = /(^|[^A-Za-z0-9_.~\/}-])\/(aif(?:-[a-z0-9-]+)?)/g;
+  const render = text => text.replace(invocation, (_, before, name) => before + '$' + name);
+  if (!reference) return Buffer.from(render(source));
+  const gates = /^(`{3,}|~{3,})aif-gate-result[ \t]*\r?\n[\s\S]*?(?:^\1[ \t]*(?=\r?$)|$(?![\s\S]))/gm;
+  let rendered = '', offset = 0;
+  for (const match of source.matchAll(gates)) {
+    rendered += render(source.slice(offset, match.index)) + match[0];
+    offset = match.index + match[0].length;
+  }
+  return Buffer.from(rendered + render(source.slice(offset)));
+}
 
 // Real applyInjection() inserts the prepend after the upstream frontmatter, so
 // the injected file is not a contiguous upstream tail: strip the single marker
@@ -773,7 +795,7 @@ async function inspectPromptLanguageContract(projectDir, extension, toolchain, f
     readFile(sourcePolicyPath),
     readFile(configPath, 'utf8')
   ]);
-  assertInjectedUpstreamBytes(flow, 'upstream-review-bytes-changed', upstreamBytes, installedBytes,
+  assertInjectedUpstreamBytes(flow, 'upstream-review-bytes-changed', codexBytes(upstreamBytes, toolchain), installedBytes,
     `<!-- aif-ext:${EXTENSION_NAME}:${PROMPT_LANGUAGE_TARGET}:prepend:start -->`,
     `<!-- aif-ext:${EXTENSION_NAME}:${PROMPT_LANGUAGE_TARGET}:prepend:end -->`,
     { target: PROMPT_LANGUAGE_TARGET });
@@ -838,7 +860,7 @@ async function inspectExploreUpstreamContract(projectDir, extension, toolchain, 
     readFile(upstreamPath),
     readFile(installedPath)
   ]);
-  assertInjectedUpstreamBytes(flow, 'upstream-explore-bytes-changed', upstreamBytes, installedBytes,
+  assertInjectedUpstreamBytes(flow, 'upstream-explore-bytes-changed', codexBytes(upstreamBytes, toolchain), installedBytes,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-explore:prepend:start -->`,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-explore:prepend:end -->`,
     { upstreamVersion: toolchain.expectedVersion });
@@ -902,7 +924,7 @@ async function inspectImplementUpstreamContract(projectDir, extension, toolchain
     readFile(upstreamPath),
     readFile(installedPath)
   ]);
-  assertInjectedUpstreamBytes(flow, 'upstream-implement-bytes-changed', upstreamBytes, installedBytes,
+  assertInjectedUpstreamBytes(flow, 'upstream-implement-bytes-changed', codexBytes(upstreamBytes, toolchain), installedBytes,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-implement:prepend:start -->`,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-implement:prepend:end -->`,
     { upstreamVersion: toolchain.expectedVersion });
@@ -956,7 +978,7 @@ async function inspectImplementUpstreamContract(projectDir, extension, toolchain
         path: sentinels.implementGateUpstreamPath
       });
       const installedGateBytes = await readFile(installedGatePath);
-      assertContract(installedGateBytes.equals(gateBytes), flow, 'installed-implement-gate-bytes-changed', {
+      assertContract(installedGateBytes.equals(codexBytes(gateBytes, toolchain, true)), flow, 'installed-implement-gate-bytes-changed', {
         path: sentinels.implementGateUpstreamPath
       });
       installedGateDigest = sha256(installedGateBytes);
@@ -1015,6 +1037,11 @@ async function assertAdapterInventory(projectDir, manifest, flow) {
   return adapters.sort();
 }
 
+// AI Factory hashes a path-framed record for managed Codex TOML files.
+function managedAgentHash(target, bytes) {
+  return createHash('sha256').update(`path:${target}\n`).update(bytes).update('\n').digest('hex');
+}
+
 async function assertManagedAgentsMatchSource(projectDir, extension, flow) {
   const ledger = await readConsumerLedger(projectDir);
   const codexAgent = findCodexAgent(ledger, flow);
@@ -1025,12 +1052,14 @@ async function assertManagedAgentsMatchSource(projectDir, extension, flow) {
     assertContract(isWithin(extension.root, sourcePath), flow, 'unsafe-agent-source');
     assertContract(isWithin(projectDir, targetPath), flow, 'unsafe-agent-target');
     assertContract(await exists(sourcePath) && await exists(targetPath), flow, 'missing-managed-agent', { target: agentFile.target });
-    const sourceHash = await hashFile(sourcePath);
+    const sourceBytes = await readFile(sourcePath);
+    const sourceHash = sha256(sourceBytes);
     const targetHash = await hashFile(targetPath);
     assertContract(targetHash === sourceHash, flow, 'managed-agent-source-mismatch', { target: agentFile.target });
+    const ledgerHash = managedAgentHash(agentFile.target, sourceBytes);
     const managed = codexAgent.managedAgentFiles?.[agentFile.target];
     assertContract(
-      managed?.sourceHash === sourceHash && managed?.installedHash === targetHash,
+      managed?.sourceHash === ledgerHash && managed?.installedHash === ledgerHash,
       flow,
       'managed-agent-ledger-mismatch',
       { target: agentFile.target }
@@ -1047,16 +1076,20 @@ async function assertManagedAgentsMatchSource(projectDir, extension, flow) {
   return { count: entries.length, digest: stableJsonDigest(entries), entries };
 }
 
-async function seedPreservationSentinels(projectDir) {
+async function seedPreservationSentinels(projectDir, target) {
   const configPath = path.join(projectDir, '.ai-factory', 'config.yaml');
   await appendFile(configPath, `\nconsumerSmoke:\n  unknownKey: ${CONFIG_SENTINEL}\n`, 'utf8');
 
   const ledgerPath = path.join(projectDir, '.ai-factory.json');
   const ledger = await readJson(ledgerPath);
-  ledger.consumerSmoke = {
-    unknownKey: LEDGER_SENTINEL,
-    nested: { preserve: true }
-  };
+  // AI Factory normalizes the JSON ledger on save. Exercise a supported
+  // project preference in the dispatch-capable releases, without spawning.
+  if (['v223', 'v224', 'v225'].includes(target)) {
+    ledger.dispatch = 'manual';
+    ledger.phases = { plan: { agent: LEDGER_SENTINEL, timeoutMs: 42_000 } };
+  } else {
+    ledger.consumerSmoke = { unknownKey: LEDGER_SENTINEL, nested: { preserve: true } };
+  }
   await writeJson(ledgerPath, ledger);
 
   await writeProjectFile(
@@ -1128,7 +1161,7 @@ async function snapshotPreservationState(projectDir, flow) {
   return {
     configDigest: sha256(config),
     configSentinelPresent: config.includes(CONFIG_SENTINEL),
-    ledgerSentinel: ledger.consumerSmoke,
+    ledgerSentinel: { consumerSmoke: ledger.consumerSmoke, dispatch: ledger.dispatch, phases: ledger.phases },
     customAgentDigest: sha256(customAgent),
     artifacts: await snapshotRelativeFiles(projectDir, ARTIFACT_PATHS),
     artifactShapes: await inspectRepresentativeArtifactShapes(projectDir, flow)
@@ -1139,7 +1172,7 @@ async function assertPreservationState(projectDir, baseline, flow) {
   const current = await snapshotPreservationState(projectDir, flow);
   assertContract(current.configSentinelPresent, flow, 'unknown-yaml-config-key-lost');
   assertContract(current.configDigest === baseline.configDigest, flow, 'yaml-config-changed');
-  assertContract(stableJsonDigest(current.ledgerSentinel) === stableJsonDigest(baseline.ledgerSentinel), flow, 'unknown-ledger-key-lost');
+  assertContract(stableJsonDigest(current.ledgerSentinel) === stableJsonDigest(baseline.ledgerSentinel), flow, 'ledger-preference-changed');
   assertContract(current.customAgentDigest === baseline.customAgentDigest, flow, 'unmanaged-agent-changed');
   assertContract(current.artifacts.digest === baseline.artifacts.digest, flow, 'artifact-digest-changed');
   assertContract(
@@ -1327,7 +1360,7 @@ async function runUpdateFlows(context) {
       networkEnabled,
       record
     });
-    await seedPreservationSentinels(workspace.projectDir);
+    await seedPreservationSentinels(workspace.projectDir, toolchains.target.key);
     const preservationBaseline = await snapshotPreservationState(workspace.projectDir, 'global-update');
     const beforeInjections = await inspectInjectionContracts(workspace.projectDir, extension.manifest, 'global-update');
     const beforeTransfer = await inspectTransferInventory(workspace.projectDir, 0, 'global-update');
@@ -1428,12 +1461,19 @@ async function runUpdateFlows(context) {
     const targetedPreservationBaseline = await snapshotPreservationState(workspace.projectDir, 'targeted-update');
     const targetedInjectionBaseline = await inspectInjectionContracts(workspace.projectDir, extension.manifest, 'targeted-update');
     const targetAgent = extension.codexAgentFiles[0];
-    const codexAgent = findCodexAgent(await readConsumerLedger(workspace.projectDir), 'targeted-update');
+    const ledger = await readConsumerLedger(workspace.projectDir);
+    const codexAgent = findCodexAgent(ledger, 'targeted-update');
     const targetPath = path.resolve(workspace.projectDir, codexAgent.agentsDir ?? '.codex/agents', targetAgent.target);
     const sourcePath = path.resolve(extension.root, normalizeManifestPath(targetAgent.source));
     assertContract(isWithin(workspace.projectDir, targetPath), 'targeted-update', 'unsafe-stale-agent-target');
     const sourceHash = await hashFile(sourcePath);
-    await writeFile(targetPath, `${STALE_AGENT_SENTINEL}\n`, 'utf8');
+    // Model an older managed version in the isolated consumer. Editing only
+    // the file simulates a local customization that --force must preserve.
+    const staleBytes = Buffer.from(`# ${STALE_AGENT_SENTINEL}\n`);
+    await writeFile(targetPath, staleBytes);
+    const previousHash = managedAgentHash(targetAgent.target, staleBytes);
+    codexAgent.managedAgentFiles[targetAgent.target] = { sourceHash: previousHash, installedHash: previousHash };
+    await writeJson(path.join(workspace.projectDir, '.ai-factory.json'), ledger);
     const staleHash = await hashFile(targetPath);
     assertContract(staleHash !== sourceHash, 'targeted-update', 'stale-sentinel-hash-collision');
     record('targeted-update', 'dummy-snapshotted-and-agent-staled', SMOKE_STATUS.PASS, {

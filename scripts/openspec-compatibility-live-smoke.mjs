@@ -75,11 +75,44 @@ const pins = {
   '1.17.0': {
     integrity: 'sha512-D9MCbh1WMuJAoSYmtbkR5csHZdhiweuX5RC6+ZxMo9I2F/wq0x2wpFvlyCdo7yV0zenEqVxqmfRmLPd5wuJC7g==',
     sha1: '7dee0ac8c0a72173b59f22bc9d70c4f7caa7d8b9', files: 449, node: '>=22.12.0'
+  },
+  '2.0.0': {
+    integrity: 'sha512-TsGwEAWogMOhuI8npa3o8Y3popwqBIHLdbn80KGUv6rSExvlmY1kYNALMfSZG+qbliH9gffc+CWC4JPlkoFshw==',
+    sha1: 'c568f95c3d5277cb374e58e60b64dc56f5e5ee57', files: 457, node: '>=22.12.0'
+  },
+  '2.1.0': {
+    integrity: 'sha512-3mVVOU97QmRsqQQYl0Jb7XvIwWES+Jh6nMbGy1tJiQvKVVI1lD7M0PTB2gH2f/ayX4SEoVJGiLKL51Z1pkTHqw==',
+    sha1: 'c0dfdf93a9d7742d358b185da3123978b7d6afcd', files: 463, node: '>=22.20.0'
+  },
+  '2.1.1': {
+    integrity: 'sha512-GQv1xU4uLrTVJ6MfOKNIxo/BgEk+e8C/XBmjTfzd/W3LNh4v2UMAsfTdn8mjHdjDA/KjfGstwUhZedQW4hdcZQ==',
+    sha1: '1629d83421eb5321e4e650868c2677f2dfe82085', files: 463, node: '>=22.20.0'
+  },
+  '2.2.0': {
+    integrity: 'sha512-tSLMp9NhjF8zqNI53lZcaeVOFxE25pmMA7WZDsHZbK1Rds4R6nXeCm3mSxvBN1DdiDbKPBHuEkoJrBzF3PVacA==',
+    sha1: 'fe80d2dafc775b2776e8b657c337a4b23ae2c7e1', files: 465, node: '>=22.20.0'
+  },
+  '2.3.0': {
+    integrity: 'sha512-WhV/S7DBDKW0ukNjfIXV8nNpmUCK6u/1xGvpudWBgztnBNbwMsBCjuwL56InmIwhXQI9iEC8IWo9wrfrcLs6VQ==',
+    sha1: '6973facd4dc2a5ee1b42c26bb51364baf0aa52b1', files: 471, node: '>=22.20.0'
+  },
+  '2.4.0': {
+    integrity: 'sha512-FJTFweSS7fTSRQkK3wPkQk7j+QbBqHi4RX30uGQMJpJVtffaPyM/sIdTXOKwyiNAYFZVV6lOeqqWO8fQVT7eRQ==',
+    sha1: '0a497459399a8ef439911aeb4248dea2f4fab7a3', files: 503, node: '>=22.20.0'
+  },
+  '2.4.1': {
+    integrity: 'sha512-sHQEVw9/o4K4CVLONr8kt2zIAUqruOw8snOz7AS4SdaXuecGLLJgkyO0/GXC5pD6ad2SLltXkm57+Cs4gGlI+A==',
+    sha1: '100eb62fbabbf3aabc82cc5ae59fb5045c84baa4', files: 511, node: '>=22.20.0'
+  },
+  '2.4.2': {
+    integrity: 'sha512-Ys5uQAjCtEnMUw7PD3EfFNTd666hKZB3Rowby/a1/O4aZe3ACiO2rlYXH88XFn5QBRDbBebT3p5wfkejXYGRTQ==',
+    sha1: '3d88c42a470f2718b02624688d5206bb5e2a1762', files: 511, node: '>=22.20.0'
   }
 }[pkg.version];
 assert.ok(pins, 'Only exact checksum-pinned reviewed packages are accepted');
-assert.ok(['1.11.0', '1.12.0', '1.13.0', '1.15.0', '1.17.0'].includes(pkg.version),
-  'Intermediate releases are source custody checkpoints; executable matrices are bound to 1.11/1.12/1.13/1.15/1.17 only');
+const isV2 = pkg.version.startsWith('2.');
+assert.ok(isV2 || ['1.11.0', '1.12.0', '1.13.0', '1.15.0', '1.17.0'].includes(pkg.version),
+  'Intermediate releases are source custody checkpoints; executable matrices are bound to 1.11/1.12/1.13/1.15/1.17 and pinned 2.x');
 assert.equal(integrity, pins.integrity);
 assert.equal(createHash('sha1').update(tarball).digest('hex'), pins.sha1);
 assert.equal(pkg.name, '@fission-ai/openspec');
@@ -166,11 +199,9 @@ try {
   const extracted = path.join(scratch, 'package-snapshot');
   mkdirSync(extracted);
   const unpack = spawnSync('tar', [
-    '-xzf', tarballPath,
-    // bsdtar on Windows treats a colon-prefixed archive path as a remote host.
-    ...(process.platform === 'win32' ? ['--force-local'] : []),
-    '-C', extracted
-  ], { encoding: 'utf8', timeout: 60000 });
+    // Pass the verified bytes directly. Windows bsdtar lacks GNU --force-local.
+    '-xzf', '-', '-C', extracted
+  ], { input: tarball, encoding: 'utf8', timeout: 60000 });
   assert.ifError(unpack.error);
   assert.equal(unpack.status, 0, unpack.stderr);
   const packedFiles = inventory(path.join(extracted, 'package'));
@@ -197,6 +228,35 @@ try {
   for (const artifact of ['apply', 'archive']) {
     await adapter(`${artifact} instructions`, (options) => getOpenSpecInstructions(artifact, { ...options, change: 'audit-change' }), root);
   }
+  if (isV2) {
+    await smokeArchiveV2(root);
+  } else {
+    await smokeLegacy(root, show);
+  }
+  console.log(JSON.stringify({ version: pkg.version, node: process.versions.node, platform: process.platform, integrity, passed: true, rows }, null, 2));
+} finally {
+  // Only this mkdtemp-owned tree can be removed, even on a failed assertion.
+  assert.equal(path.dirname(scratch), path.resolve(tmpdir()));
+  assert.ok(path.basename(scratch).startsWith('openspec-171-smoke-'));
+  rmSync(scratch, { recursive: true, force: true });
+}
+
+async function smokeArchiveV2(root) {
+  await adapter('valid archive', options => archiveOpenSpecChange('audit-change', options), root);
+  assert.ok(!existsSync(path.join(root, 'openspec/changes/audit-change')));
+  assert.ok(readdirSync(path.join(root, 'openspec/changes/archive')).some(name => /^\d{4}-\d{2}-\d{2}-audit-change$/.test(name)));
+  const applied = readFileSync(path.join(root, 'openspec/specs/widgets/spec.md'), 'utf8');
+  assert.match(applied, /handle middle requests with a bounded timeout/);
+  assert.match(applied, /### Requirement: Extra/);
+  invoke(root, ['validate', 'widgets', '--type', 'spec', '--strict', '--json']);
+  change(root, 'invalid-change', '## ADDED Requirements\n### Requirement: Incomplete\nMissing scenario.\n');
+  const before = inventory(root);
+  await adapter('invalid strict validation', options => validateOpenSpecChange('invalid-change', options), root, {}, false);
+  await adapter('invalid archive no mutation', options => archiveOpenSpecChange('invalid-change', options), root, {}, false);
+  assert.deepEqual(inventory(root), before);
+}
+
+async function smokeLegacy(root, show) {
   const diff = invoke(root, ['show', 'audit-change', '--type', 'change', '--diff', '--json']).data;
   assert.deepEqual(Object.keys(diff).sort(), Object.keys(show.json).sort());
   assert.match(diff.deltas.find((delta) => delta.operation === 'MODIFIED').diff, /\+The system SHALL handle middle requests with a bounded timeout/);
@@ -354,10 +414,4 @@ try {
   if (pkg.version === '1.13.0') {
     await smokeOpenSpec113({ project, put, change, spec, requirement, invoke, inventory, adapter });
   }
-  console.log(JSON.stringify({ version: pkg.version, node: process.versions.node, platform: process.platform, integrity, passed: true, rows }, null, 2));
-} finally {
-  // Only this mkdtemp-owned tree can be removed, even on a failed assertion.
-  assert.equal(path.dirname(scratch), path.resolve(tmpdir()));
-  assert.ok(path.basename(scratch).startsWith('openspec-171-smoke-'));
-  rmSync(scratch, { recursive: true, force: true });
 }
