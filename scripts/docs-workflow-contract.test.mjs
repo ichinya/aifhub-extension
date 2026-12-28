@@ -755,10 +755,10 @@ describe('complete OpenSpec workflow documentation contract', () => {
   it('keeps the cumulative 2.20 release contract, schema pin and deferred boundaries', async () => {
     const metadata = JSON.parse(await readRepoFile('aifhub-extension.json'));
     const manifest = JSON.parse(await readRepoFile('extension.json'));
-    assert.equal(metadata.sources['ai-factory'].version, '2.23.0');
-    assert.equal(metadata.sources['ai-factory'].baselineVersion, '2.23.0');
-    assert.equal(metadata.sources['ai-factory'].lastSync, '2026-11-11');
-    assert.equal(manifest.$schema, 'https://raw.githubusercontent.com/lee-to/ai-factory/2.23.0/schemas/extension.schema.json');
+    assert.equal(metadata.sources['ai-factory'].version, '2.25.0');
+    assert.equal(metadata.sources['ai-factory'].baselineVersion, '2.25.0');
+    assert.equal(metadata.sources['ai-factory'].lastSync, '2026-12-28');
+    assert.equal(manifest.$schema, 'https://raw.githubusercontent.com/lee-to/ai-factory/2.25.0/schemas/extension.schema.json');
     const notes = metadata.sources['ai-factory'].notes;
     for (const text of ['64 commits and 124 changed files', 'c38ff6ffe183ccf39b01774be892fcf64d9169c1',
       'skill-targets.ts', 'skills-migration.ts', 'installer.ts', 'extension-ops.ts', 'injections.ts',
@@ -898,9 +898,9 @@ describe('complete OpenSpec workflow documentation contract', () => {
     const combinedDocs = [readme, changelog, usage, compatibility, docsIndex, contextPolicy, mcpDocs, handoff].join('\n');
 
     assert.equal(metadata.compat['ai-factory'], '>=2.11.0 <3.0.0', 'aifhub-extension.json compat.ai-factory');
-    assert.equal(metadata.sources['ai-factory'].version, '2.23.0', 'aifhub-extension.json sources.ai-factory.version');
-    assert.equal(metadata.sources['ai-factory'].baselineVersion, '2.23.0', 'aifhub-extension.json sources.ai-factory.baselineVersion');
-    assert.equal(metadata.sources['ai-factory'].lastSync, '2026-11-11', 'aifhub-extension.json sources.ai-factory.lastSync');
+    assert.equal(metadata.sources['ai-factory'].version, '2.25.0', 'aifhub-extension.json sources.ai-factory.version');
+    assert.equal(metadata.sources['ai-factory'].baselineVersion, '2.25.0', 'aifhub-extension.json sources.ai-factory.baselineVersion');
+    assert.equal(metadata.sources['ai-factory'].lastSync, '2026-12-28', 'aifhub-extension.json sources.ai-factory.lastSync');
     assertIncludes(metadata.sources['ai-factory'].notes, 'published AI Factory 2.19.0 release', 'aifhub-extension.json sources.ai-factory.notes');
     assertIncludes(metadata.sources['ai-factory'].notes, 'e144f95c89de0d0cb6c9b38dbe8c2907b00dc5ce', '2.19 release custody: exact tag commit');
     assertIncludes(metadata.sources['ai-factory'].notes, 'matching the npm ai-factory@2.19.0 gitHead', '2.19 release custody: npm provenance');
@@ -1265,7 +1265,7 @@ describe('complete OpenSpec workflow documentation contract', () => {
     }
     for (const expected of [
       'exact `2.17.0` update-source executors',
-      'one selectable `2.18.1` (`v218`), `2.19.0` (`v219`), `2.20.0` (`v220`), `2.22.0` (`v222`) or `2.23.0` (`v223`) target executor',
+      'one selectable `2.18.1` (`v218`), `2.19.0` (`v219`), `2.20.0` (`v220`), `2.22.0` (`v222`), `2.23.0` (`v223`), `2.24.0` (`v224`) or `2.25.0` (`v225`) target executor',
       'Exactly one target group is required per run',
       '--v219-*',
       '`2.18.0` remains a separate stable feature boundary',
@@ -1292,12 +1292,12 @@ describe('complete OpenSpec workflow documentation contract', () => {
     const combinedDocs = [readme, compatibility, validation, docsIndex, changelog].join('\n');
     const readmeCompatibility = extractSection(readme, '## OpenSpec Compatibility');
 
-    assert.equal(openspec.version, '1.17.0');
+    assert.equal(openspec.version, '2.4.2');
     assert.equal(openspec.baselineVersion, '1.3.1');
-    assert.equal(openspec.supportedRange, '>=1.3.1 <2.4.2');
-    assert.deepEqual(openspec.reviewedStableVersions, ['1.3.1', '1.4.0', '1.4.1', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.13.1', '1.13.2', '1.14.0', '1.14.1', '1.14.2', '1.14.3', '1.15.0', '1.16.0', '1.16.1', '1.17.0']);
+    assert.equal(openspec.supportedRange, '>=1.3.1 <2.4.3');
+    assert.deepEqual(openspec.reviewedStableVersions, ['1.3.1', '1.4.0', '1.4.1', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.13.1', '1.13.2', '1.14.0', '1.14.1', '1.14.2', '1.14.3', '1.15.0', '1.16.0', '1.16.1', '1.17.0', '2.0.0', '2.1.0', '2.1.1', '2.2.0', '2.3.0', '2.4.0', '2.4.1', '2.4.2']);
     assert.deepEqual(openspec.reviewedPrereleaseVersions, ['1.6.0-beta.1']);
-    assert.equal(openspec.lastSync, '2026-11-11');
+    assert.equal(openspec.lastSync, '2026-12-28');
     assertIncludes(openspec.notes, 'upstream OpenSpec 1.3.1 through 1.15.0', 'aifhub-extension.json');
     assertIncludes(openspec.notes, 'adapter-only', 'aifhub-extension.json');
 

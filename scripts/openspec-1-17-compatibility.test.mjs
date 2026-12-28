@@ -27,22 +27,23 @@ function writeConfig(rootDir) {
 }
 
 describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
-  it('advances freshness to 1.17.0 while keeping the stable range, Node floor and prerelease exclusion', async () => {
-    assert.equal(OPENSPEC_SUPPORTED_RANGE, '>=1.3.1 <2.4.2');
+  it('advances freshness to 2.4.2 while keeping the stable range, Node floor and prerelease exclusion', async () => {
+    assert.equal(OPENSPEC_SUPPORTED_RANGE, '>=1.3.1 <2.4.3');
     assert.equal(OPENSPEC_NODE_RANGE, '>=20.19.0');
-    assert.equal(OPENSPEC_LATEST_REVIEWED_VERSION, '1.17.0');
+    assert.equal(OPENSPEC_LATEST_REVIEWED_VERSION, '2.4.2');
     assert.equal(OPENSPEC_PACKAGE_NODE_FLOOR, '>=22.12.0');
     assert.equal(OPENSPEC_PACKAGE_NODE_SINCE, '1.16.0');
     for (const [version, nodeVersion, supported, outdated] of [
       ...['1.13.0', '1.13.1', '1.13.2', '1.14.0', '1.14.1', '1.14.2', '1.14.3', '1.15.0', '1.15.1'].map(v => [v, '20.19.0', true, true]),
       // 1.16.0/1.16.1 are cumulative source custody checkpoints replayed on 1.17.0.
       ['1.16.0', '20.19.0', true, true], ['1.16.1', '20.19.0', true, true],
-      ['1.17.0', '20.19.0', true, false], ['1.17.1', '20.19.0', true, false],
-      ['1.17.0', '18.20.8', false, false], ['1.17.0', '20.18.0', false, false],
-      ['1.3.0', '20.19.0', false, null], ['2.0.0', '20.19.0', true, false],
-      ['2.1.1', '20.19.0', true, false], ['2.2.0', '20.19.0', true, false],
-      ['2.3.0', '20.19.0', true, false], ['2.4.0', '20.19.0', true, false],
-      ['2.4.1', '20.19.0', true, false], ['2.4.2', '20.19.0', false, null],
+      ['1.17.0', '20.19.0', true, true], ['1.17.1', '20.19.0', true, true],
+      ['1.17.0', '18.20.8', false, true], ['1.17.0', '20.18.0', false, true],
+      ['1.3.0', '20.19.0', false, null], ['2.0.0', '20.19.0', true, true],
+      ['2.1.1', '20.19.0', true, true], ['2.2.0', '20.19.0', true, true],
+      ['2.3.0', '20.19.0', true, true], ['2.4.0', '20.19.0', true, true],
+      ['2.4.1', '20.19.0', true, true], ['2.4.2', '20.19.0', true, false],
+      ['2.4.2-beta.1', '22.20.0', false, null], ['2.4.3', '22.20.0', false, null],
       ['1.17.1-beta.1', '20.19.0', false, null]
     ]) {
       const result = await detectOpenSpec({ nodeVersion, executor: async () => ({ exitCode: 0, stdout: version, stderr: '' }) });
@@ -66,6 +67,8 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
       ['2.3.0', '22.20.0', '>=22.20.0', true],
       ['2.4.1', '22.19.0', '>=22.20.0', false],
       ['2.4.1', '22.20.0', '>=22.20.0', true],
+      ['2.4.2', '22.19.0', '>=22.20.0', false],
+      ['2.4.2', '22.20.0', '>=22.20.0', true],
       ['1.3.0', '22.12.0', null, null],
       ['2.0.0', '22.12.0', '>=22.12.0', true],
       ['2.1.0', '22.19.0', '>=22.20.0', false],

@@ -1,8 +1,4 @@
-// Opt-in offline exact-tag core checks for the reviewed AI Factory 2.23.0 matrix
-// (issue #290). No CLI, package download, or live smoke. This file coexists with
-// the historical ai-factory-2-22-core-contract.test.mjs and the even older
-// ai-factory-2-20-core-contract.test.mjs; each reviewed-target matrix stays
-// pinned to its own exact release (pattern of ai-factory-2-20-core-contract.test.mjs).
+// Offline checks for exact 2.23–2.25 packages. Older matrices retain their own pins.
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -12,7 +8,6 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const upstream = process.env.AIFHUB_TEST_AI_FACTORY_223_ROOT;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // Exact-tag custody (2.23.0 is the first annotated tag of the line: tag object
@@ -59,9 +54,15 @@ async function snapshot(root) {
   return entries;
 }
 
-it('AI Factory 2.23 offline core: AIFHub ownership, grouped compose, rollback, migration custody and implement references', {
-  skip: !upstream && 'NOTRUN: set AIFHUB_TEST_AI_FACTORY_223_ROOT to a built, exact 2.23.0 tag tree'
-}, async t => {
+for (const version of ['2.23.0', '2.24.0', '2.25.0']) {
+  const variable = `AIFHUB_TEST_AI_FACTORY_${version.split('.').slice(0, 2).join('')}_ROOT`;
+  const upstream = process.env[variable];
+  it(`AI Factory ${version} offline core: ownership, compose, rollback, migration and references`, {
+    skip: !upstream && `NOTRUN: set ${variable} to the exact package root`
+  }, t => verifyCore(t, upstream, version));
+}
+
+async function verifyCore(t, upstream, version) {
   const load = relative => import(pathToFileURL(path.join(upstream, 'dist', relative)).href);
   const ops = await load('core/extension-ops.js');
   const migration = await load('core/skills-migration.js');
@@ -70,12 +71,11 @@ it('AI Factory 2.23 offline core: AIFHub ownership, grouped compose, rollback, m
   const { stripInjection } = await load('core/injections.js');
   const { saveConfig } = await load('core/config.js');
   const manifest = JSON.parse(await fs.readFile(path.join(repo, 'extension.json'), 'utf8'));
-  assert.equal(JSON.parse(await fs.readFile(path.join(upstream, 'package.json'), 'utf8')).version, '2.23.0');
+  assert.equal(JSON.parse(await fs.readFile(path.join(upstream, 'package.json'), 'utf8')).version, version);
   const schema = await fs.readFile(path.join(upstream, 'schemas/extension.schema.json'));
   assert.equal(createHash('sha1').update(`blob ${schema.length}\0`).update(schema).digest('hex'),
     UPSTREAM_SCHEMA_BLOB_SHA1);
-  // Reviewed-target byte-equality: the local schema is the pinned 2.23.0 blob
-  // (unchanged since 2.22.0; only the schema URLs were re-pinned).
+  // The upstream extension schema is unchanged across these releases.
   assert.deepEqual(await fs.readFile(path.join(repo, 'schemas/extension.schema.json')), schema);
   const temp = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'aifhub-223-core-'));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
@@ -113,7 +113,7 @@ it('AI Factory 2.23 offline core: AIFHub ownership, grouped compose, rollback, m
     const names = [...new Set(manifest.injections.map(i => i.target))];
     assert.equal(names.length, 13);
     const runtimes = [agent('codex', '.agents/skills', names), agent('copilot', '.github/skills', names)];
-    const config = { version: '2.23.0', agents: [runtimes[0],
+    const config = { version, agents: [runtimes[0],
       agent('codex-app', '.agents/skills', names), runtimes[1]], extensions: [] };
     const groups = await targets.resolveSkillTargets(project, config.agents, { select: false });
     assert.equal(groups.length, 2);
@@ -183,7 +183,7 @@ it('AI Factory 2.23 offline core: AIFHub ownership, grouped compose, rollback, m
   await t.test('commitResolvedExtension rollback includes injection-only targets', async () => {
     const project = await create('rollback');
     await fs.mkdir(path.join(project, '.agents'));
-    const config = { version: '2.23.0', agents: [agent('codex', '.agents/skills', ['aif-plan']),
+    const config = { version, agents: [agent('codex', '.agents/skills', ['aif-plan']),
       agent('codex-app', '.agents/skills', ['aif-plan'])], extensions: [] };
     await ops.installSkillsForAllAgents(project, config.agents, ['aif-plan']);
     await saveConfig(project, config, { hydrateAgentFileSources: false });
@@ -243,4 +243,4 @@ it('AI Factory 2.23 offline core: AIFHub ownership, grouped compose, rollback, m
       assert.deepEqual(await snapshot(project), before);
     });
   }
-});
+}
