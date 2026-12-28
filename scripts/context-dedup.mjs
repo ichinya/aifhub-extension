@@ -7,6 +7,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { ensureRuntimeGitignores } from './runtime-gitignore.mjs';
+import { parseSimpleYaml } from './simple-yaml.mjs';
 
 export const CONTEXT_DEDUP_SCHEMA_VERSION = 3;
 
@@ -37,7 +38,6 @@ const PURGE_REMOVE_MAX_RETRIES = 5;
 const PURGE_REMOVE_RETRY_MS = 20;
 const RETRYABLE_PURGE_REMOVE_CODES = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPERM']);
 const SQZ_STATEFUL_HEADER = /^\s*§(?:ref|delta):/iu;
-const UNSAFE_YAML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PROCESS_LEDGER_TRANSACTIONS = new Map();
 
 export function defaultContextDedupPolicy() {
@@ -514,7 +514,7 @@ async function recordSqzRead(context) {
     debugFix(context, 'sqz-start', { path: relativePath, inputBytes: bytes, mode: 'sqz' });
 
     const runner = context.sqzRunner ?? runSqzCompression;
-    const sqzEnv = buildSqzEnv(context.env ?? process.env, sqzHome);
+    const sqzEnv = buildSqzEnv(context.env ?? process.env, sqzHome, rootDir);
     const result = await runner({
       command: policy.sqz.command,
       content,
@@ -701,7 +701,9 @@ export async function runSqzCompression(options = {}) {
   }
   const maxOutputBytes = options.maxOutputBytes ?? SQZ_MAX_OUTPUT_BYTES;
   const timeoutMs = options.timeoutMs ?? SQZ_TIMEOUT_MS;
-  const env = buildSqzEnv(options.env ?? process.env, options.homeDir);
+  const projectRoot = path.resolve(options.cwd ?? process.cwd());
+  const env = buildSqzEnv(options.env ?? process.env, options.homeDir, projectRoot);
+  const execFileImpl = options.execFileImpl ?? execFile;
   const spawnFn = options.spawnFn ?? spawn;
 
   return new Promise((resolve) => {
@@ -728,7 +730,12 @@ export async function runSqzCompression(options = {}) {
       if (stopping) return;
       stopping = true;
       clearTimeout(timer);
-      await stopSqzProcessTree(child);
+      await stopSqzProcessTree(child, {
+        projectRoot,
+        baseEnv: options.env ?? process.env,
+        execFileImpl,
+        loggerOptions: options
+      });
       let reapTimer;
       await Promise.race([closed, new Promise(done => { reapTimer = setTimeout(done, 1000); })]);
       clearTimeout(reapTimer);
@@ -766,24 +773,66 @@ export async function runSqzCompression(options = {}) {
   });
 }
 
-async function stopSqzProcessTree(child) {
+async function stopSqzProcessTree(child, options = {}) {
   if (child.pid && process.platform !== 'win32') {
     try {
       process.kill(-child.pid, 'SIGKILL'); // The SQZ child owns this process group.
       return;
     } catch { /* The group may already have exited. */ }
   } else if (child.pid && child.exitCode === null && child.signalCode === null) {
-    const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    const systemRoot = trustedWindowsSystemRoot(options.baseEnv, options.projectRoot);
+    if (systemRoot.filtered) {
+      debugSqzSecurityFix(options.loggerOptions ?? {}, 'sqz-systemroot-filtered', { reason: 'project-controlled-system-root' });
+    }
+    const taskkill = path.join(systemRoot.root, 'System32', 'taskkill.exe');
+    const execFileImpl = options.execFileImpl ?? execFile;
     const stopped = await new Promise(done => {
-      execFile(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 3000, env: buildSqzEnv(process.env) },
-        error => done(!error));
+      execFileImpl(taskkill, ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 3000,
+        env: { SystemRoot: systemRoot.root, PATH: path.join(systemRoot.root, 'System32') }
+      }, error => done(!error));
     });
     if (stopped) return;
   }
   try { child.kill('SIGKILL'); } catch { /* The direct child may have exited during cleanup. */ }
 }
 
-function buildSqzEnv(baseEnv, homeDir) {
+function pathInsideDirectory(candidate, root) {
+  const normalize = value => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const relative = path.relative(normalize(root), normalize(candidate));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function usableWindowsSystemDirectory(value, projectRoot) {
+  return typeof value === 'string'
+    && path.isAbsolute(value)
+    && !pathInsideDirectory(value, projectRoot ?? process.cwd());
+}
+
+function trustedWindowsSystemRoot(baseEnv, projectRoot) {
+  let filtered = false;
+  for (const [key, value] of Object.entries(baseEnv ?? {})) {
+    if (!/^(?:SYSTEMROOT|WINDIR)$/iu.test(key)) continue;
+    if (usableWindowsSystemDirectory(value, projectRoot)) return { root: value, filtered };
+    filtered = true;
+  }
+  return { root: 'C:/Windows', filtered };
+}
+
+function removeUntrustedWindowsSystemDirectories(env, projectRoot) {
+  if (process.platform !== 'win32') return;
+  for (const [key, value] of Object.entries(env)) {
+    if (/^(?:SYSTEMROOT|WINDIR)$/iu.test(key) && !usableWindowsSystemDirectory(value, projectRoot)) {
+      delete env[key];
+    }
+  }
+}
+
+function buildSqzEnv(baseEnv, homeDir, projectRoot) {
   const env = {};
   for (const [key, value] of Object.entries(baseEnv ?? {})) {
     if (/^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|LANG|LC_ALL|LC_CTYPE)$/iu.test(key)) {
@@ -791,6 +840,7 @@ function buildSqzEnv(baseEnv, homeDir) {
     }
   }
 
+  removeUntrustedWindowsSystemDirectories(env, projectRoot ?? process.cwd());
   if (homeDir) {
     env.HOME = homeDir;
     env.USERPROFILE = homeDir;
@@ -1301,6 +1351,12 @@ function debugFix(options, event, fields) {
   logger(`[FIX:133] ${event} ${JSON.stringify(fields)}`);
 }
 
+function debugSqzSecurityFix(options, event, fields) {
+  if (options.logFix !== true && process.env.AIFHUB_CONTEXT_DEDUP_DEBUG !== '1') return;
+  const logger = options.logger ?? console.error;
+  logger(`[FIX:sec-mcp-comspec-hijack] ${event} ${JSON.stringify(fields)}`);
+}
+
 function normalizeBoolean(key, value, fallback, diagnostics) {
   if (value === undefined || value === null) return fallback;
   if (typeof value === 'boolean') return value;
@@ -1473,84 +1529,6 @@ function isPlainObject(value) {
 
 function toPosix(value) {
   return String(value ?? '').split(path.sep).join('/');
-}
-
-function parseSimpleYaml(raw) {
-  const root = {};
-  const stack = [{ indent: -1, value: root, parent: null, key: null }];
-
-  for (const rawLine of String(raw ?? '').split(/\r?\n/)) {
-    if (!rawLine.trim() || rawLine.trimStart().startsWith('#')) {
-      continue;
-    }
-
-    const listMatch = rawLine.match(/^(\s*)-\s+(.+?)\s*$/);
-    if (listMatch) {
-      const indent = listMatch[1].length;
-      while (stack.length > 1 && indent <= stack.at(-1).indent) {
-        stack.pop();
-      }
-      const holder = stack.at(-1);
-      if (!Array.isArray(holder.value) && holder.parent && holder.key) {
-        holder.value = [];
-        holder.parent[holder.key] = holder.value;
-      }
-      if (Array.isArray(holder.value)) {
-        holder.value.push(parseScalar(listMatch[2]));
-      }
-      continue;
-    }
-
-    const match = rawLine.match(/^(\s*)([A-Za-z0-9_-]+):(?:\s*(.*?))?\s*$/);
-    if (!match) {
-      continue;
-    }
-
-    const indent = match[1].length;
-    const key = match[2];
-    const rawValue = match[3] ?? '';
-
-    if (UNSAFE_YAML_KEYS.has(key)) {
-      continue;
-    }
-
-    while (stack.length > 1 && indent <= stack.at(-1).indent) {
-      stack.pop();
-    }
-
-    const parent = stack.at(-1).value;
-
-    if (rawValue.length === 0) {
-      parent[key] = {};
-      stack.push({ indent, value: parent[key], parent, key });
-    } else {
-      parent[key] = parseScalar(rawValue);
-    }
-  }
-
-  return root;
-}
-
-function parseScalar(rawValue) {
-  const value = stripYamlInlineComment(rawValue).trim().replace(/^['"]|['"]$/g, '');
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  if (/^-?\d+$/.test(value)) return Number.parseInt(value, 10);
-  return value;
-}
-
-function stripYamlInlineComment(value) {
-  let quote = null;
-  for (let index = 0; index < String(value).length; index += 1) {
-    const character = value[index];
-    if ((character === '"' || character === "'") && value[index - 1] !== '\\') {
-      quote = quote === character ? null : quote ?? character;
-    }
-    if (character === '#' && quote === null && (index === 0 || /\s/.test(value[index - 1]))) {
-      return value.slice(0, index);
-    }
-  }
-  return String(value);
 }
 
 function isEscapingRelativePath(value) {

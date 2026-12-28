@@ -11,6 +11,7 @@ import { validateRunnerMetrics } from './workflow-exchange.mjs';
 import { prepareQaManifest, recordQaResult, publishQaManifest } from './qa-manifest.mjs';
 import { qaStore } from './qa-manifest-store.mjs';
 import { allDeclaredRoots } from './qa-manifest-inputs.mjs';
+import { buildDefaultPolicy } from './workspace-trust-gate.mjs';
 
 const uuid = 'cb737dd1-3484-4e53-93dd-3cd0d1c13da9';
 const gateBody = (gate = 'security', status = 'pass') => Buffer.from('\uFEFFРусский English 😀 e\u0301 &|<>^%! " ` $()\r\n' + renderGateResultBlock(createGateResult({ gate, status,
@@ -129,6 +130,76 @@ test('strict final gate rejects invalid/wrong/unclosed suffix, no old PASS fallb
     await assert.rejects(f.prepare(), { code: 'invalid-gate-evidence' }); assert.equal(f.host.state.counters.create_calls, 0);
   }
 });
+
+const deniedTrust = () => ({
+  policy: buildDefaultPolicy({
+    profile: 'strict',
+    scan_scopes: ['project', 'local'],
+    runtime: { id: 'delivery-fixture', version: '1.0.0', transport: 'cli-dispatch', reload_mode: 'startup' }
+  }),
+  capability: { hook_installed: true }
+});
+const assertTrustDenied = error => error?.blocked === true && error.code === 'workspace-trust-helper-unverified';
+
+test('strict workspace-trust denial before prepare is durably blocked without host access', async t => {
+  const f = await fixture(t);
+  const trustSpec = deniedTrust();
+  await assert.rejects(() => f.prepare({ workspace_trust: trustSpec }), assertTrustDenied);
+  let record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.workspace_trust_status, 'blocked');
+  assert.match(record.workspace_trust_digest, /^[a-f0-9]{64}$/);
+  assert.equal(record.recovery, null);
+  assert.equal(record.attempt_count, 0);
+
+  await assert.rejects(() => f.send({ workspace_trust: trustSpec }), assertTrustDenied);
+  await assert.rejects(() => f.recover({ workspace_trust: trustSpec }), assertTrustDenied);
+  record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.history.filter(e => e.phase === 'blocked').length, 3);
+  assert.equal(record.attempt_count, 0);
+  assert.equal(f.host.state.counters.create_calls, 0);
+  assert.equal(f.host.state.counters.read_calls, 0);
+  assert.equal(f.host.state.counters.fetch_calls, 0);
+});
+
+test('strict workspace-trust denial before send preserves the prepared binding and still blocks resend', async t => {
+  const f = await fixture(t); await f.prepare();
+  const prepared = await f.record();
+  const trustSpec = deniedTrust();
+  await assert.rejects(() => f.send({ workspace_trust: trustSpec }), assertTrustDenied);
+  let record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.workspace_trust_status, 'blocked');
+  assert.equal(record.identity.body_sha256, prepared.identity.body_sha256);
+  assert.deepEqual(record.binding, prepared.binding);
+  assert.equal(record.frozen_digest, prepared.frozen_digest);
+  assert.equal(record.attempt_count, 0);
+  await assert.rejects(() => f.recover({ workspace_trust: trustSpec }), assertTrustDenied);
+  record = await f.record();
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.workspace_trust_error, 'workspace-trust-helper-unverified');
+  assert.equal(record.attempt_count, 0);
+  assert.equal(f.host.state.counters.create_calls, 0);
+});
+
+test('strict workspace-trust denial during inspect stays read-only', async t => {
+  const f = await fixture(t);
+  const before = await f.get(f.paths.request);
+  await assert.rejects(() => f.call('delivery-inspect', {
+    ...f.input,
+    workspace_trust: deniedTrust()
+  }, { HostClient: f.host }), assertTrustDenied);
+
+  assert.equal(await f.get(f.paths.request), before);
+  assert.equal(f.host.state.counters.create_calls, 0);
+  assert.equal(f.host.state.counters.read_calls, 0);
+  assert.equal(f.host.state.counters.fetch_calls, 0);
+});
+
 test('checksummed forged nested state and changed projection identity are rejected', async t => {
   const f = await fixture(t); await f.prepare(); const r = await f.record();
   r.identity.body_sha256 = digest('forged');

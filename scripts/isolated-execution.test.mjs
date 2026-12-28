@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { executionProject } from './fixtures/execution-project.mjs';
 import { executionCommand } from './execution-state.mjs';
 import { storeFor } from './workflow-state-store.mjs';
 import { lifecycleStore } from './host-lifecycle-store.mjs';
+import { buildDefaultPolicy, inspectWorkspaceConfiguration } from './workspace-trust-gate.mjs';
 
 const exec = promisify(execFile);
 const trace = name => `.ai-factory/state/work/implementation/${name}.md`;
@@ -69,6 +71,119 @@ async function project(t, options = {}) {
   }
   return { ...p, workers, call, start, mutation, inspect, finish, apply, verification };
 }
+
+test('workspace trust evaluates every isolated worker root and records per-worker bindings', async t => {
+  const p = await project(t, { admitWorkers: false });
+  await appendFile(path.join(p.root, '.git', 'info', 'exclude'), '\n.claude/\n');
+  await mkdir(path.join(p.root, '.claude'), { recursive: true });
+  await writeFile(path.join(p.root, '.claude/settings.local.json'), JSON.stringify({
+    hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'node .claude/parent-hook.mjs' }] }] }
+  }, null, 2));
+  await writeFile(path.join(p.root, '.claude/parent-hook.mjs'), 'export const parent = true;\n');
+  const workerConfig = path.join(p.workers[0].root, '.claude');
+  await mkdir(workerConfig, { recursive: true });
+  await writeFile(path.join(workerConfig, 'settings.local.json'), JSON.stringify({
+    hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'node .claude/worker-missing.mjs' }] }] }
+  }, null, 2));
+
+  const policy = buildDefaultPolicy({
+    profile: 'strict',
+    scan_scopes: ['project', 'local'],
+    runtime: { id: 'isolation-fixture', version: '1.0.0', transport: 'cli-dispatch', reload_mode: 'startup' }
+  });
+  const inspected = await inspectWorkspaceConfiguration({ rootDir: p.root, workspaceRoot: p.root, policy, logLevel: 'silent' });
+  assert.equal(inspected.inventory.overall_status, 'complete');
+  const approval = {
+    approval_id: 'parent-approval',
+    workspace_scope_id: inspected.inventory.workspace_scope_id,
+    config_set_digest: inspected.inventory.config_set_digest,
+    runtime_id: policy.runtime.id,
+    runtime_version: policy.runtime.version,
+    head: inspected.inventory.source_revision.head,
+    branch: inspected.inventory.source_revision.branch,
+    source_scopes: [...policy.scan_scopes],
+    issued_at: '2026-12-26T00:00:00.000Z'
+  };
+  const helperDigest = createHash('sha256').update(await readFile(fileURLToPath(new URL('./workspace-trust-gate.mjs', import.meta.url)))).digest('hex');
+  const workspaceTrust = {
+    policy,
+    approval,
+    expected: inspected.inventory,
+    expectedHelperDigest: helperDigest,
+    capability: { hook_installed: true }
+  };
+  await assert.rejects(() => p.call('preflight', { ...p.start, workspace_trust: workspaceTrust }),
+    error => error?.blocked === true && /^workspace-trust-/.test(error.code));
+  for (const w of p.workers) {
+    await executionCommand('start', {
+      change_id: p.id, run_id: w.run_id, task_id: w.task_id, owner: 'parent', worker: w.worker,
+      role: 'implement', scope: w.files
+    }, { rootDir: w.root });
+  }
+  await assert.rejects(() => p.call('start', { ...p.start, workspace_trust: workspaceTrust }),
+    error => error?.blocked === true && /^workspace-trust-/.test(error.code));
+  await assert.rejects(() => p.inspect(), { code: 'missing-isolation-group' });
+
+  await writeFile(path.join(workerConfig, 'worker-missing.mjs'), 'export const worker = true;\n');
+  const advisory = { ...workspaceTrust, policy: buildDefaultPolicy({ ...policy, profile: 'advisory' }) };
+  const started = await p.call('start', { ...p.start, workspace_trust: advisory });
+  assert.equal(started.phase, 'active');
+  assert.equal(started.workspace_trust_status, 'stale');
+  const record = JSON.parse(await p.get('.ai-factory/state/work/execution/isolation/wave-1.json')).record;
+  const first = record.start.bindings[p.workers[0].task_id], second = record.start.bindings[p.workers[1].task_id];
+  assert.match(first.workspace_trust_digest, /^[a-f0-9]{64}$/);
+  assert.match(second.workspace_trust_digest, /^[a-f0-9]{64}$/);
+  assert.notEqual(first.workspace_trust_digest, second.workspace_trust_digest);
+  assert.equal(first.workspace_trust_status, 'stale');
+  assert.equal(second.workspace_trust_status, 'stale');
+});
+
+test('worker-scoped strict trust binds the admitted root and rejects drift on resume', async t => {
+  const p = await project(t);
+  await appendFile(path.join(p.root, '.git', 'info', 'exclude'), '\n.claude/\n');
+  const worker = p.workers[0], workerConfig = path.join(worker.root, '.claude');
+  await mkdir(workerConfig, { recursive: true });
+  await writeFile(path.join(workerConfig, 'settings.local.json'), JSON.stringify({
+    hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'node .claude/worker-hook.mjs' }] }] }
+  }, null, 2));
+  const hookPath = path.join(workerConfig, 'worker-hook.mjs');
+  await writeFile(hookPath, 'export const worker = true;\n');
+
+  const policy = buildDefaultPolicy({
+    profile: 'strict',
+    scan_scopes: ['project', 'local'],
+    runtime: { id: 'isolation-fixture', version: '1.0.0', transport: 'cli-dispatch', reload_mode: 'startup' }
+  });
+  const inspected = await inspectWorkspaceConfiguration({ rootDir: worker.root, workspaceRoot: worker.root, policy, logLevel: 'silent' });
+  assert.equal(inspected.inventory.overall_status, 'complete');
+  const workspaceTrust = {
+    policy,
+    approval: {
+      approval_id: 'worker-approval',
+      workspace_scope_id: inspected.inventory.workspace_scope_id,
+      config_set_digest: inspected.inventory.config_set_digest,
+      runtime_id: policy.runtime.id,
+      runtime_version: policy.runtime.version,
+      head: inspected.inventory.source_revision.head,
+      branch: inspected.inventory.source_revision.branch,
+      source_scopes: [...policy.scan_scopes],
+      issued_at: '2026-12-26T00:00:00.000Z'
+    },
+    expected: inspected.inventory,
+    expectedHelperDigest: createHash('sha256').update(await readFile(fileURLToPath(new URL('./workspace-trust-gate.mjs', import.meta.url)))).digest('hex'),
+    capability: { hook_installed: true }
+  };
+  const started = await p.call('start', { ...p.start, assignments: [p.start.assignments[0]], workspace_trust: workspaceTrust });
+  assert.equal(started.phase, 'active');
+  assert.equal(started.workspace_trust_status, 'admitted');
+  const record = JSON.parse(await p.get('.ai-factory/state/work/execution/isolation/wave-1.json')).record;
+  assert.equal(record.start.bindings[worker.task_id].workspace_trust_digest, inspected.inventory.config_set_digest);
+  assert.equal(record.start.bindings[worker.task_id].workspace_trust_status, 'admitted');
+
+  await writeFile(hookPath, 'export const worker = false;\n');
+  await assert.rejects(() => p.call('resume', { change_id: p.id, group_id: 'wave-1', workspace_trust: workspaceTrust }),
+    error => error?.blocked === true && /^workspace-trust-/.test(error.code));
+});
 
 test('preflight rejects a junction alias before ordinary runs can be created', async t => {
   const p = await project(t, { admitWorkers: false });

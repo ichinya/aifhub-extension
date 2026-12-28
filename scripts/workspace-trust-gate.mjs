@@ -15,6 +15,7 @@ import { parseStrictJson } from './json-strict.mjs';
 import { validateJsonAgainstSchema } from './json-schema-subset.mjs';
 import { parseToolConfig } from './tool-config.mjs';
 import { parseProviderConfig } from './provider-policy.mjs';
+import { parseSimpleYaml } from './simple-yaml.mjs';
 
 export const POLICY_SCHEMA = 'aifhub.agent_configuration_integrity_policy.v1';
 export const INVENTORY_SCHEMA = 'aifhub.workspace_trust_inventory.v1';
@@ -95,7 +96,8 @@ const LOG_LEVELS = Object.freeze({
 const LOADER_ENV_KEYS = new Set([
   'NODE_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'PYTHONPATH',
   'BASH_ENV', 'ENV', 'ZDOTDIR', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG',
-  'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'COMSPEC', 'SHELL'
+  'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'COMSPEC', 'SHELL',
+  'PATH', 'SYSTEMROOT', 'WINDIR', 'PATHEXT'
 ]);
 
 const INTERPRETER_NAMES = new Set([
@@ -107,6 +109,7 @@ const INTERPRETER_NAMES = new Set([
 const OPAQUE_LAUNCHERS = new Set(['npx', 'npx.cmd', 'uvx', 'uvx.exe', 'bunx', 'pnpx', 'env']);
 const SAFE_PATH_TOKENS_RE = /\$\{[^}]+\}|\$\([^)]+\)|`|[;&|<>]|\r|\n|\0/;
 const SIMPLE_ENV_VAR_RE = /(?:^|[^\\])\$[A-Za-z_][A-Za-z0-9_]*/;
+const SHELL_EXPANSION_RE = /[*?\[]|\{[^{}]*(?:,|\.\.)[^{}]*\}/;
 const SECRET_VALUE_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[A-Z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})\b|\bBearer\s+[A-Za-z0-9._~-]{8,}|((?:password|passwd|api[_ -]?key|client[_ -]?secret|access[_ -]?token|auth[_ -]?token|secret)\s*[:=]\s*)([^\s,;'"`]+)/gi;
 const URI_USERINFO_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s@:]+(?::[^/\s@]*)?)@/gi;
 
@@ -607,7 +610,151 @@ function tokenizeCommandString(commandLine) {
   return tokens;
 }
 
-async function resolveExecutableTarget({ baseDir, command, args = [], scope, sourceRef, policy, issues, readHooks, redactionCtx }) {
+const BACKSLASH_CHAR = String.fromCharCode(92);
+
+function toPortableSeparators(value) {
+  return String(value ?? '').split(BACKSLASH_CHAR).join('/');
+}
+
+function isRelativeInside(relative) {
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+function relativePathInfo(baseDir, targetPath) {
+  const baseResolved = path.resolve(baseDir);
+  const targetResolved = path.resolve(targetPath);
+  const relative = path.relative(baseResolved, targetResolved);
+  if (isRelativeInside(relative)) return { inside: true, relative };
+  if (process.platform === 'win32') {
+    const insensitive = path.relative(baseResolved.toLowerCase(), targetResolved.toLowerCase());
+    if (isRelativeInside(insensitive)) return { inside: true, relative: insensitive };
+  }
+  return { inside: false, relative };
+}
+
+function containsWhitespace(value) {
+  return [...String(value)].some((character) => character.trim() === '');
+}
+
+function hasWindowsEnvironmentExpansion(value) {
+  const text = String(value ?? '');
+  if (text.toLowerCase().includes('$env:')) return true;
+  for (const marker of ['%', '!']) {
+    for (let index = 0; index < text.length; index += 1) {
+      if (text[index] !== marker) continue;
+      const close = text.indexOf(marker, index + 1);
+      if (close > index + 1) return true;
+    }
+  }
+  return false;
+}
+
+function hasDynamicExpansion(value) {
+  const text = String(value ?? '');
+  return SAFE_PATH_TOKENS_RE.test(text) || SIMPLE_ENV_VAR_RE.test(text) || hasWindowsEnvironmentExpansion(text)
+    || text.startsWith('~') || SHELL_EXPANSION_RE.test(text);
+}
+
+function isLiteralShellToken(value) {
+  return process.platform === 'win32'
+    ? /^[A-Za-z0-9_.,:+\-=@/\\]+$/.test(value)
+    : /^[A-Za-z0-9_.,:+\-=@/]+$/.test(value);
+}
+
+async function readBoundedExternalExecutable(filename) {
+  const realFile = await realpath(path.resolve(filename)).catch(() => null);
+  if (!realFile) return { ok: false, code: 'absent', reason: 'not-found', data: null, byteLength: null };
+  const root = path.parse(realFile).root;
+  const relative = path.relative(root, realFile);
+  if (!relative || path.isAbsolute(relative) || relative.startsWith('..')) {
+    return { ok: false, code: 'unsafe', reason: 'external-root-binding', data: null, byteLength: null };
+  }
+  const read = await readBoundedConfig(root, toPortableSeparators(relative), { maxBytes: MAX_TARGET_BYTES });
+  return { ...read, realPath: realFile };
+}
+
+function resolveExecutionCwd({ baseDir, cwd, sourceRef, scope, issues, codePrefix }) {
+  if (cwd === undefined) return { cwd: baseDir, blocked: false };
+  if (typeof cwd !== 'string' || cwd.trim().length === 0) {
+    issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: `${codePrefix}-invalid`, reason: 'Executable cwd must be a non-empty literal string.' });
+    return { cwd: baseDir, blocked: true };
+  }
+  const value = cwd.trim();
+  if (hasDynamicExpansion(value)) {
+    issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: `${codePrefix}-dynamic`, reason: 'Executable cwd contains dynamic expansion or shell control syntax.' });
+    return { cwd: baseDir, blocked: true };
+  }
+  const resolved = path.resolve(baseDir, value);
+  if (!relativePathInfo(baseDir, resolved).inside) {
+    issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: `${codePrefix}-outside-source-root`, reason: 'Executable cwd resolves outside the inspected source root.' });
+    return { cwd: baseDir, blocked: true };
+  }
+  return { cwd: resolved, blocked: false };
+}
+
+async function resolveAllowedExternalTarget({ candidatePath, policy, effectiveCmd, effectiveArgs, redactionCtx, issues, sourceRef, scope }) {
+  const resolvedExt = await realpath(path.resolve(candidatePath)).catch(() => path.resolve(candidatePath));
+  const canonicalPortable = toPortableSeparators(resolvedExt);
+  const allowedEntry = (policy.allowed_external_executables ?? []).find(
+    (entry) => entry.canonical_path_digest && entry.canonical_path_digest === digest(canonicalPortable)
+  );
+  if (!allowedEntry) {
+    issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unapproved-external-target', reason: 'Referenced external executable path is not bound by canonical path in allowed_external_executables.' });
+    return {
+      command: redactText(effectiveCmd, redactionCtx),
+      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+      target_path: null,
+      target_sha256: null,
+      target_status: 'unresolved'
+    };
+  }
+
+  const measured = await readBoundedExternalExecutable(resolvedExt);
+  if (!measured.ok) {
+    const targetStatus = measured.code === 'absent' ? 'missing' : measured.code === 'unsafe' ? 'unsafe' : 'unresolved';
+    issues.push({
+      source_ref: sourceRef,
+      scope,
+      status: measured.code === 'unsafe' ? 'unsafe' : measured.code === 'unsupported' ? 'unsupported' : 'incomplete',
+      code: normalizeIssueCode(`external-binary-unmeasured.${measured.reason ?? measured.code}`),
+      reason: `Allowlisted external executable '${allowedEntry.id}' could not be measured safely (${measured.reason ?? measured.code}).`
+    });
+    return {
+      command: redactText(effectiveCmd, redactionCtx),
+      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+      target_path: `<external-allowed:${allowedEntry.id}>`,
+      target_sha256: null,
+      target_status: targetStatus
+    };
+  }
+
+  if (allowedEntry.binary_sha256 && allowedEntry.binary_sha256 !== measured.sha256) {
+    issues.push({
+      source_ref: sourceRef,
+      scope,
+      status: 'unsafe',
+      code: 'external-binary-hash-mismatch',
+      reason: `Measured bytes for allowlisted external executable '${allowedEntry.id}' do not match the approved policy attestation.`
+    });
+    return {
+      command: redactText(effectiveCmd, redactionCtx),
+      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+      target_path: `<external-allowed:${allowedEntry.id}>`,
+      target_sha256: null,
+      target_status: 'unsafe'
+    };
+  }
+
+  return {
+    command: redactText(effectiveCmd, redactionCtx),
+    args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+    target_path: `<external-allowed:${allowedEntry.id}>`,
+    target_sha256: measured.sha256,
+    target_status: 'resolved_allowed_external'
+  };
+}
+
+async function resolveExecutableTarget({ baseDir, command, args = [], scope, sourceRef, policy, issues, readHooks, redactionCtx, executionCwd = baseDir, env = null, bindingBlocked = false, shellCommandLine = false }) {
   if (typeof command !== 'string' || command.trim().length === 0) {
     issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'empty-command', reason: 'Command must be a non-empty string.' });
     return { command: null, args_summary: [], target_path: null, target_sha256: null, target_status: 'missing' };
@@ -620,10 +767,24 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
     return { command: redactText(effectiveCmd, redactionCtx), args_summary: [], target_path: null, target_sha256: null, target_status: 'dynamic' };
   }
 
+  if (isPlainObject(env)) {
+    const loaderKeys = Object.keys(env).filter((key) => LOADER_ENV_KEYS.has(key.toUpperCase())).sort(compareStrings);
+    if (loaderKeys.length > 0) {
+      issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'loader-environment-binding', reason: `Loader-affecting environment keys prevent a precise executable binding: ${loaderKeys.join(', ')}.` });
+      return {
+        command: redactText(effectiveCmd, redactionCtx),
+        args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+        target_path: null,
+        target_sha256: null,
+        target_status: 'unresolved'
+      };
+    }
+  }
+
   // Single-string shell command lines (e.g. Claude hooks: "node scripts/hook.mjs")
   // are tokenized only when safe; shell operators / subshells become dynamic.
-  if (effectiveArgs.length === 0 && /\s/.test(effectiveCmd)) {
-    if (SAFE_PATH_TOKENS_RE.test(effectiveCmd) || SIMPLE_ENV_VAR_RE.test(effectiveCmd)) {
+  if ((effectiveArgs.length === 0 || shellCommandLine) && containsWhitespace(effectiveCmd)) {
+    if (hasDynamicExpansion(effectiveCmd)) {
       issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'dynamic-shell-command', reason: 'Dynamic shell substitution or operator cannot be hashed statically.' });
       return { command: redactText(effectiveCmd, redactionCtx), args_summary: [], target_path: null, target_sha256: null, target_status: 'dynamic' };
     }
@@ -633,11 +794,11 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
       return { command: redactText(effectiveCmd, redactionCtx), args_summary: [], target_path: null, target_sha256: null, target_status: 'dynamic' };
     }
     effectiveCmd = parts[0];
-    effectiveArgs = parts.slice(1);
+    effectiveArgs = [...parts.slice(1), ...effectiveArgs];
   }
 
   const allTokens = [effectiveCmd, ...effectiveArgs];
-  if (allTokens.some((tok) => SAFE_PATH_TOKENS_RE.test(tok) || SIMPLE_ENV_VAR_RE.test(tok))) {
+  if (allTokens.some((tok) => hasDynamicExpansion(tok))) {
     issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'dynamic-trigger-target', reason: 'Dynamic variable expansion or shell operator in command/args.' });
     return {
       command: redactText(effectiveCmd, redactionCtx),
@@ -648,24 +809,42 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
     };
   }
 
-  const baseCmdName = path.posix.basename(effectiveCmd.replaceAll('\\', '/')).toLowerCase();
+  if (shellCommandLine && allTokens.some((token) => !isLiteralShellToken(token))) {
+    issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-shell-token', reason: 'A shell task token contains whitespace, quoting or characters outside the bounded literal token alphabet, so host shell tokenization cannot be proven.' });
+    return {
+      command: redactText(effectiveCmd, redactionCtx),
+      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+      target_path: null,
+      target_sha256: null,
+      target_status: 'unresolved'
+    };
+  }
+
+  if (bindingBlocked) {
+    return {
+      command: redactText(effectiveCmd, redactionCtx),
+      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+      target_path: null,
+      target_sha256: null,
+      target_status: 'unresolved'
+    };
+  }
+
+  const baseCmdName = path.posix.basename(toPortableSeparators(effectiveCmd)).toLowerCase();
   let candidateScript = null;
   if (OPAQUE_LAUNCHERS.has(baseCmdName)) {
-    const isScopedPkg = (a) => /^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:@[^\s]+)?$/.test(a);
-    const localArg = effectiveArgs.find((a) => !a.startsWith('-') && !isScopedPkg(a) && (a.startsWith('./') || a.includes('/') || a.includes('\\')));
-    if (!localArg) {
-      issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unpinned-launcher-target', reason: `Opaque launcher ${baseCmdName} has no literal local script target.` });
-      return {
-        command: redactText(effectiveCmd, redactionCtx),
-        args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
-        target_path: null,
-        target_sha256: null,
-        target_status: 'unresolved'
-      };
-    }
-    candidateScript = localArg;
-  } else if (INTERPRETER_NAMES.has(baseCmdName)) {
-    if (effectiveArgs.some((a) => ['-e', '-c', '--eval', '/c'].includes(a.toLowerCase()))) {
+    issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unpinned-launcher-target', reason: `Opaque launcher ${baseCmdName} and any package/interpreter it resolves cannot be statically bound to one measured executable.` });
+    return {
+      command: redactText(effectiveCmd, redactionCtx),
+      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+      target_path: null,
+      target_sha256: null,
+      target_status: 'unresolved'
+    };
+  }
+  if (INTERPRETER_NAMES.has(baseCmdName)) {
+    const lowerArgs = effectiveArgs.map((a) => a.toLowerCase());
+    if (lowerArgs.some((a) => ['-e', '-c', '--eval', '/c'].includes(a))) {
       issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'inline-interpreter-code', reason: `Inline code execution flag in ${baseCmdName} cannot be pinned cleanly.` });
       return {
         command: redactText(effectiveCmd, redactionCtx),
@@ -675,8 +854,34 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
         target_status: 'dynamic'
       };
     }
-    const scriptArg = effectiveArgs.find((a) => !a.startsWith('-'));
-    if (!scriptArg) {
+    if (lowerArgs.some((a) => ['-r', '--require', '--import', '-m'].includes(a)
+      || a.startsWith('--require=') || a.startsWith('--import='))) {
+      issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'interpreter-loader-binding', reason: `Interpreter ${baseCmdName} preload/module arguments prevent a single precise executable target.` });
+      return {
+        command: redactText(effectiveCmd, redactionCtx),
+        args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+        target_path: null,
+        target_sha256: null,
+        target_status: 'unresolved'
+      };
+    }
+
+    let scriptIndex = -1;
+    for (let index = 0; index < effectiveArgs.length; index += 1) {
+      if (effectiveArgs[index].startsWith('-')) {
+        issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-interpreter-options', reason: `Interpreter ${baseCmdName} uses loader or mode options before the script target.` });
+        return {
+          command: redactText(effectiveCmd, redactionCtx),
+          args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+          target_path: null,
+          target_sha256: null,
+          target_status: 'unresolved'
+        };
+      }
+      scriptIndex = index;
+      break;
+    }
+    if (scriptIndex < 0) {
       issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-interpreter-target', reason: `Interpreter ${baseCmdName} has no literal script argument.` });
       return {
         command: redactText(effectiveCmd, redactionCtx),
@@ -686,37 +891,54 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
         target_status: 'unresolved'
       };
     }
-    candidateScript = scriptArg;
-  } else if (effectiveCmd.startsWith('./') || effectiveCmd.startsWith('../') || effectiveCmd.includes('/') || effectiveCmd.includes('\\')) {
+    if (baseCmdName === 'deno') {
+      if (effectiveArgs[scriptIndex] !== 'run' || !effectiveArgs[scriptIndex + 1] || effectiveArgs[scriptIndex + 1].startsWith('-')) {
+        issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-interpreter-target', reason: 'Deno invocation does not use a literal run-script form.' });
+        return {
+          command: redactText(effectiveCmd, redactionCtx),
+          args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
+          target_path: null,
+          target_sha256: null,
+          target_status: 'unresolved'
+        };
+      }
+      candidateScript = effectiveArgs[scriptIndex + 1];
+    } else {
+      candidateScript = effectiveArgs[scriptIndex];
+    }
+  } else if (effectiveCmd.startsWith('./') || effectiveCmd.startsWith('../') || effectiveCmd.includes('/') || effectiveCmd.includes(BACKSLASH_CHAR)) {
     candidateScript = effectiveCmd;
   }
 
   if (candidateScript !== null) {
-    const normalizedRel = candidateScript.replaceAll('\\', '/').replace(/^\.\//, '');
-    if (path.isAbsolute(candidateScript) || normalizedRel.startsWith('../')) {
-      const resolvedExt = await realpath(path.resolve(baseDir, candidateScript)).catch(() => path.resolve(baseDir, candidateScript));
-      const allowedEntry = (policy.allowed_external_executables ?? []).find(
-        (entry) => entry.canonical_path_digest && entry.canonical_path_digest === digest(resolvedExt.replaceAll('\\', '/'))
-      );
-      if (allowedEntry) {
-        return {
-          command: redactText(effectiveCmd, redactionCtx),
-          args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
-          target_path: `<external-allowed:${allowedEntry.id}>`,
-          target_sha256: allowedEntry.binary_sha256 ?? null,
-          target_status: 'resolved_allowed_external'
-        };
-      }
-      issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unapproved-external-target', reason: 'Referenced external executable path is not in allowed_external_executables.' });
+    if (!path.isAbsolute(candidateScript) && !['project', 'local'].includes(scope)) {
+      issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-scoped-relative-target', reason: `Relative executable target '${redactText(candidateScript, redactionCtx)}' in a managed/user/parent scoped config has no unambiguous host execution cwd.` });
       return {
         command: redactText(effectiveCmd, redactionCtx),
         args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
-        target_path: redactText(candidateScript, redactionCtx),
+        target_path: null,
         target_sha256: null,
         target_status: 'unresolved'
       };
     }
+    const candidateAbsolute = path.isAbsolute(candidateScript)
+      ? path.resolve(candidateScript)
+      : path.resolve(executionCwd, candidateScript);
+    const relativeInfo = relativePathInfo(baseDir, candidateAbsolute);
+    if (path.isAbsolute(candidateScript) || !relativeInfo.inside) {
+      return resolveAllowedExternalTarget({
+        candidatePath: candidateAbsolute,
+        policy,
+        effectiveCmd,
+        effectiveArgs,
+        redactionCtx,
+        issues,
+        sourceRef,
+        scope
+      });
+    }
 
+    const normalizedRel = toPortableSeparators(relativeInfo.relative);
     const read = await readBoundedConfig(baseDir, normalizedRel, { maxBytes: MAX_TARGET_BYTES, _testHooks: readHooks });
     if (read.ok) {
       return {
@@ -747,20 +969,7 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
     };
   }
 
-  const allowedByName = (policy.allowed_external_executables ?? []).find(
-    (entry) => entry.id === baseCmdName || entry.canonical_path_digest === digest(effectiveCmd)
-  );
-  if (allowedByName) {
-    return {
-      command: redactText(effectiveCmd, redactionCtx),
-      args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
-      target_path: `<external-allowed:${allowedByName.id}>`,
-      target_sha256: allowedByName.binary_sha256 ?? null,
-      target_status: 'resolved_allowed_external'
-    };
-  }
-
-  issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-path-executable', reason: `Bare PATH command '${redactText(effectiveCmd, redactionCtx)}' is not pinned in allowed_external_executables.` });
+  issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-path-executable', reason: `Bare PATH command '${redactText(effectiveCmd, redactionCtx)}' cannot be statically bound to a measured canonical executable.` });
   return {
     command: redactText(effectiveCmd, redactionCtx),
     args_summary: effectiveArgs.slice(0, 16).map((a) => redactText(a, redactionCtx)),
@@ -787,7 +996,7 @@ function checkUnknownKeys(obj, allowedSet, sourceRef, scope, code, issues) {
   }
 }
 
-async function extractMcpServerTrigger({ id, server, baseDir, scope, sourceRef, policy, triggers, issues, readHooks, redactionCtx }) {
+async function extractMcpServerTrigger({ id, server, baseDir, scope, sourceRef, policy, triggers, issues, readHooks, redactionCtx, inheritedEnv = null }) {
   if (!isPlainObject(server)) {
     issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'invalid-mcp-server', reason: `MCP server '${id}' must be an object.` });
     return;
@@ -795,11 +1004,20 @@ async function extractMcpServerTrigger({ id, server, baseDir, scope, sourceRef, 
   const allowedKeys = new Set(['type', 'command', 'args', 'env', 'environment', 'env_vars', 'envFile', 'url', 'headers', 'disabled', 'alwaysAllow', 'autoApprove', 'cwd', 'timeout', 'startup_timeout_sec', 'enabled', 'bearer_token_env_var', 'http_headers']);
   checkUnknownKeys(server, allowedKeys, sourceRef, scope, 'unknown-mcp-server-key', issues);
   const envKeys = [
+    ...collectEnvKeys(inheritedEnv ?? undefined, sourceRef, scope, issues),
     ...collectEnvKeys(server.env, sourceRef, scope, issues),
     ...collectEnvKeys(server.environment, sourceRef, scope, issues),
     ...(Array.isArray(server.env_vars) ? server.env_vars.filter((k) => typeof k === 'string') : [])
   ].sort(compareStrings);
   const uniqueEnvKeys = [...new Set(envKeys)];
+  const effectiveEnv = {
+    ...(isPlainObject(inheritedEnv) ? inheritedEnv : {}),
+    ...(isPlainObject(server.env) ? server.env : {}),
+    ...(isPlainObject(server.environment) ? server.environment : {})
+  };
+  for (const key of Array.isArray(server.env_vars) ? server.env_vars : []) {
+    if (typeof key === 'string') effectiveEnv[key] = true;
+  }
 
   const transportType = server.type;
   if (transportType !== undefined && !['stdio', 'local', 'http', 'sse', 'remote', 'streamable-http'].includes(transportType)) {
@@ -830,7 +1048,26 @@ async function extractMcpServerTrigger({ id, server, baseDir, scope, sourceRef, 
     rawCommand = server.command[0];
     rawArgs = server.command.slice(1);
   }
-  const resolved = await resolveExecutableTarget({ baseDir, command: rawCommand, args: rawArgs, scope, sourceRef, policy, issues, readHooks, redactionCtx });
+  const cwdResolution = resolveExecutionCwd({ baseDir, cwd: server.cwd, sourceRef, scope, issues, codePrefix: 'mcp-cwd' });
+  let bindingBlocked = cwdResolution.blocked;
+  if (server.envFile !== undefined) {
+    issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'opaque-mcp-env-file', reason: 'MCP envFile can introduce loader-affecting environment keys and cannot be proven statically in v1.' });
+    bindingBlocked = true;
+  }
+  const resolved = await resolveExecutableTarget({
+    baseDir,
+    command: rawCommand,
+    args: rawArgs,
+    scope,
+    sourceRef,
+    policy,
+    issues,
+    readHooks,
+    redactionCtx,
+    executionCwd: cwdResolution.cwd,
+    env: effectiveEnv,
+    bindingBlocked
+  });
   triggers.push({
     id: `${sourceRef}#mcp:${id}`,
     source_ref: sourceRef,
@@ -847,33 +1084,46 @@ async function extractMcpServerTrigger({ id, server, baseDir, scope, sourceRef, 
 }
 
 function parseSqzContextDedupCommand(rawYaml, sourceRef, scope, issues) {
-  const lines = String(rawYaml).replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() && !l.trimStart().startsWith('#'));
-  const aifIdx = lines.findIndex((l) => /^aifhub\s*:/.test(l));
-  if (aifIdx < 0) return null;
-  const aifEnd = lines.findIndex((l, i) => i > aifIdx && /^\S/.test(l));
-  const hub = lines.slice(aifIdx + 1, aifEnd < 0 ? undefined : aifEnd);
-  const cdIdx = hub.findIndex((l) => /^  contextDedup\s*:/.test(l));
-  if (cdIdx < 0) return null;
-  const cdEnd = hub.findIndex((l, i) => i > cdIdx && /^  \S/.test(l));
-  const cdBody = hub.slice(cdIdx + 1, cdEnd < 0 ? undefined : cdEnd);
-  let mode = 'off';
-  let sqzCommand = null;
-  let inSqz = false;
-  for (const line of cdBody) {
-    if (/\t|\{\s*|<<\s*:/.test(line)) {
-      issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'unsupported-context-dedup-yaml', reason: 'Unsupported YAML construct in aifhub.contextDedup.' });
-      return null;
+  let invalidMapping = false;
+  const parsed = parseSimpleYaml(String(rawYaml).replace(/^﻿/, ''), {
+    onInvalid([section, key]) {
+      if (section === 'aifhub' && (key === undefined || key === 'contextDedup')) invalidMapping = true;
     }
-    const modeMatch = /^    mode:\s*["']?([A-Za-z0-9_-]+)["']?\s*(?:#.*)?$/.exec(line);
-    if (modeMatch) { mode = modeMatch[1]; inSqz = false; continue; }
-    if (/^    sqz:\s*(?:#.*)?$/.test(line)) { inSqz = true; continue; }
-    if (/^    \S/.test(line)) { inSqz = false; continue; }
-    if (inSqz) {
-      const cmdMatch = /^      command:\s*["']?([^"'#\r\n]+?)["']?\s*(?:#.*)?$/.exec(line);
-      if (cmdMatch) sqzCommand = cmdMatch[1].trim();
-    }
+  });
+  if (invalidMapping) {
+    issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'invalid-context-dedup-sqz-config', reason: 'Ambiguous or unsupported YAML in the SQZ configuration.' });
+    return null;
   }
-  return sqzCommand ? { mode, command: sqzCommand } : null;
+  const aifhub = isPlainObject(parsed.aifhub) ? parsed.aifhub : null;
+  if (!aifhub || aifhub.contextDedup === undefined) return null;
+  if (!isPlainObject(aifhub.contextDedup)) {
+    issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'invalid-context-dedup-config', reason: 'aifhub.contextDedup must be an object.' });
+    return null;
+  }
+
+  const contextDedup = aifhub.contextDedup;
+  const { sqz: sqzConfig = {} } = contextDedup;
+  if (!isPlainObject(sqzConfig) || Object.keys(sqzConfig).some(key => key !== 'command')
+    || (sqzConfig.command !== undefined && (typeof sqzConfig.command !== 'string' || !sqzConfig.command.trim()))) {
+    issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'invalid-context-dedup-sqz-config', reason: 'aifhub.contextDedup.sqz only supports a non-empty command string.' });
+    return null;
+  }
+
+  const explicitMode = typeof contextDedup.mode === 'string' ? contextDedup.mode.trim().toLowerCase() : null;
+  const validMode = explicitMode && ['off', 'aifhub', 'sqz'].includes(explicitMode) ? explicitMode : null;
+  const enabled = contextDedup.enabled;
+  const legacyMode = enabled === true || enabled === 'true' ? 'aifhub' : 'off';
+  const mode = validMode ?? legacyMode;
+  if (contextDedup.mode !== undefined && !validMode) {
+    issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'unsupported-context-dedup-mode', reason: 'aifhub.contextDedup.mode must be off, aifhub or sqz when set.' });
+  }
+
+  const explicitCommand = sqzConfig.command !== undefined;
+  return {
+    mode,
+    command: explicitCommand ? sqzConfig.command.trim() : 'sqz',
+    explicitCommand
+  };
 }
 
 // Closed subset TOML parser supporting sections [a.b], bare/quoted keys, simple
@@ -1059,7 +1309,7 @@ export function parseBoundedToml(raw) {
   return root;
 }
 
-async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, scope, text, policy, triggers, issues, readHooks, redactionCtx }) {
+async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, scope, text, policy, triggers, issues, readHooks, redactionCtx, hostPlatform = process.platform }) {
   const safeJson = () => {
     try {
       return parseStrictJson(text);
@@ -1086,7 +1336,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
         }
         const cmd = entry.command ?? entry.executable;
         if (cmd !== undefined) {
-          const resolved = await resolveExecutableTarget({ baseDir, command: cmd, args: entry.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+          const resolved = await resolveExecutableTarget({ baseDir, command: cmd, args: entry.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: isPlainObject(entry.env) ? entry.env : null });
           triggers.push({
             id: `${redactedPath}#agents:${String(entry.id ?? idx)}`,
             source_ref: redactedPath,
@@ -1113,7 +1363,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
             continue;
           }
           if (cfg.command !== undefined) {
-            const resolved = await resolveExecutableTarget({ baseDir, command: cfg.command, args: cfg.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+            const resolved = await resolveExecutableTarget({ baseDir, command: cfg.command, args: cfg.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: isPlainObject(cfg.env) ? cfg.env : null });
             triggers.push({
               id: `${redactedPath}#dispatchAgents:${agentId}`,
               source_ref: redactedPath,
@@ -1175,10 +1425,10 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
     }
     const sqz = parseSqzContextDedupCommand(text, redactedPath, scope, issues);
     if (sqz) {
-      const dormantDefault = sqz.mode === 'off' && sqz.command === 'sqz';
-      const resolved = dormantDefault
-        ? { command: 'sqz', args_summary: [], target_path: null, target_sha256: null, target_status: 'not_applicable' }
-        : await resolveExecutableTarget({ baseDir, command: sqz.command, args: ['compress', '--no-cache'], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+      const active = sqz.mode === 'sqz';
+      const resolved = active
+        ? await resolveExecutableTarget({ baseDir, command: sqz.command, args: ['compress', '--no-cache'], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx })
+        : { command: redactText(sqz.command, redactionCtx), args_summary: [], target_path: null, target_sha256: null, target_status: 'not_applicable' };
       triggers.push({
         id: `${redactedPath}#contextDedup:sqz`,
         source_ref: redactedPath,
@@ -1228,6 +1478,8 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
       'extraKnownMarketplaces', 'enabledPlugins', 'sandbox', 'companyAnnouncements', 'forceLoginMethod'
     ]);
     checkUnknownKeys(parsed, allowed, redactedPath, scope, 'unknown-claude-setting-key', issues);
+    const inheritedEnv = isPlainObject(parsed.env) ? parsed.env : null;
+    const inheritedEnvKeys = collectEnvKeys(parsed.env, redactedPath, scope, issues);
 
     if (parsed.hooks !== undefined) {
       if (!isPlainObject(parsed.hooks)) {
@@ -1247,7 +1499,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
                 issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'unsupported-claude-hook', reason: `Hook ${ev}[${gIdx}][${hIdx}] must use type:'command' with string command.` });
                 continue;
               }
-              const resolved = await resolveExecutableTarget({ baseDir, command: handler.command, args: handler.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+              const resolved = await resolveExecutableTarget({ baseDir, command: handler.command, args: handler.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
               triggers.push({
                 id: `${redactedPath}#hooks:${ev}:${gIdx}:${hIdx}`,
                 source_ref: redactedPath,
@@ -1272,7 +1524,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
         if (typeof parsed[helperKey] !== 'string') {
           issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-credential-helper', reason: `${helperKey} must be a string command.` });
         } else {
-          const resolved = await resolveExecutableTarget({ baseDir, command: parsed[helperKey], args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+          const resolved = await resolveExecutableTarget({ baseDir, command: parsed[helperKey], args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
           triggers.push({
             id: `${redactedPath}#${helperKey}`,
             source_ref: redactedPath,
@@ -1291,7 +1543,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
     }
 
     if (parsed.statusLine !== undefined && isPlainObject(parsed.statusLine) && parsed.statusLine.command !== undefined) {
-      const resolved = await resolveExecutableTarget({ baseDir, command: parsed.statusLine.command, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+      const resolved = await resolveExecutableTarget({ baseDir, command: parsed.statusLine.command, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
       triggers.push({
         id: `${redactedPath}#statusLine`,
         source_ref: redactedPath,
@@ -1308,8 +1560,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
     }
 
     if (parsed.env !== undefined) {
-      const keys = collectEnvKeys(parsed.env, redactedPath, scope, issues);
-      const loaderKeys = keys.filter((k) => LOADER_ENV_KEYS.has(k.toUpperCase()));
+      const loaderKeys = inheritedEnvKeys.filter((k) => LOADER_ENV_KEYS.has(k.toUpperCase()));
       if (loaderKeys.length > 0) {
         triggers.push({
           id: `${redactedPath}#env:loader`,
@@ -1349,7 +1600,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
 
     if (parsed.mcpServers !== undefined && isPlainObject(parsed.mcpServers)) {
       for (const [id, srv] of Object.entries(parsed.mcpServers).sort(([a], [b]) => compareStrings(a, b))) {
-        await extractMcpServerTrigger({ id, server: srv, baseDir, scope, sourceRef: redactedPath, policy, triggers, issues, readHooks, redactionCtx });
+        await extractMcpServerTrigger({ id, server: srv, baseDir, scope, sourceRef: redactedPath, policy, triggers, issues, readHooks, redactionCtx, inheritedEnv });
       }
     }
     return;
@@ -1454,23 +1705,108 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
     }
     const allowed = new Set(['version', 'type', 'command', 'args', 'options', 'tasks', 'presentation', 'problemMatcher', 'group', 'windows', 'osx', 'linux', 'inputs']);
     checkUnknownKeys(parsed, allowed, redactedPath, scope, 'unknown-vscode-tasks-key', issues);
-    const taskList = Array.isArray(parsed.tasks) ? parsed.tasks : (parsed.command ? [parsed] : []);
-    if (parsed.tasks !== undefined && !Array.isArray(parsed.tasks)) {
+    const hasTasksArray = Array.isArray(parsed.tasks);
+    const taskList = hasTasksArray ? parsed.tasks : (parsed.command ? [parsed] : []);
+    if (parsed.tasks !== undefined && !hasTasksArray) {
       issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-tasks-array', reason: 'tasks must be an array.' });
       return;
     }
+    const globalExecutionContextBlocked = hasTasksArray && ['type', 'command', 'args', 'options', 'windows', 'osx', 'linux'].some((key) => parsed[key] !== undefined);
+    if (globalExecutionContextBlocked) {
+      issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'vscode-global-execution-context', reason: 'Top-level VS Code command/args/options/platform execution context has host-specific merge semantics outside the agreed v1 matrix.' });
+    }
+    const allowedTaskKeys = new Set(['label', 'type', 'command', 'args', 'options', 'problemMatcher', 'group', 'presentation', 'runOptions', 'dependsOn', 'dependsOrder', 'detail', 'hide', 'icon', 'promptOnClose', 'isBackground', 'isShellCommand', 'windows', 'osx', 'linux']);
+    const allowedTaskPlatformOverrideKeys = new Set(['command', 'args', 'options']);
+    const allowedTaskOptionKeys = new Set(['cwd', 'env', 'shell']);
     for (let i = 0; i < taskList.length; i++) {
       const task = taskList[i];
       if (!isPlainObject(task)) {
         issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-task-item', reason: `tasks[${i}] must be an object.` });
         continue;
       }
-      const taskCmd = task.command ?? task.windows?.command ?? task.osx?.command ?? task.linux?.command;
-      const taskArgs = task.args ?? task.windows?.args ?? task.osx?.args ?? task.linux?.args ?? [];
+      const unknownTaskKeys = Object.keys(task).filter((key) => !allowedTaskKeys.has(key));
+      for (const key of unknownTaskKeys) {
+        issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'unknown-vscode-task-key', reason: `Unknown VS Code task key '${key}' may affect execution semantics.` });
+      }
+      let taskShapeBindingBlocked = unknownTaskKeys.length > 0;
+      if (task.type !== undefined) {
+        if (typeof task.type !== 'string') {
+          issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-task-type', reason: `tasks[${i}].type must be a string when present.` });
+          taskShapeBindingBlocked = true;
+        } else if (!['process', 'shell'].includes(task.type)) {
+          issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'vscode-task-execution-mode', reason: `VS Code task type '${task.type}' is outside the literal process/shell execution modes supported by v1.` });
+          taskShapeBindingBlocked = true;
+        }
+      }
+      if (task.isShellCommand !== undefined && typeof task.isShellCommand !== 'boolean') {
+        issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-task-shell-flag', reason: `tasks[${i}].isShellCommand must be boolean when present.` });
+        taskShapeBindingBlocked = true;
+      }
+      const platformKey = hostPlatform === 'win32' ? 'windows' : hostPlatform === 'darwin' ? 'osx' : 'linux';
+      const rawPlatformOverride = task[platformKey];
+      const platformOverrideInvalid = rawPlatformOverride !== undefined && !isPlainObject(rawPlatformOverride);
+      if (platformOverrideInvalid) {
+        issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-platform-override', reason: `tasks[${i}].${platformKey} must be an object when present.` });
+      }
+      const platformOverride = isPlainObject(rawPlatformOverride) ? rawPlatformOverride : {};
+      const unknownPlatformOverrideKeys = Object.keys(platformOverride).filter((key) => !allowedTaskPlatformOverrideKeys.has(key));
+      for (const key of unknownPlatformOverrideKeys) {
+        issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'unknown-vscode-platform-key', reason: `Unknown VS Code platform override key '${key}' may affect execution semantics.` });
+      }
+      taskShapeBindingBlocked = taskShapeBindingBlocked || unknownPlatformOverrideKeys.length > 0;
+      const taskCmd = platformOverride.command ?? task.command;
+      const taskArgs = platformOverride.args ?? task.args ?? [];
       const autoTrigger = task.runOptions?.runOn === 'folderOpen';
-      const envKeys = collectEnvKeys(task.options?.env, redactedPath, scope, issues);
+      let taskOptionsInvalid = false;
+      for (const [optionSource, label] of [[task.options, 'options'], [platformOverride.options, `${platformKey}.options`]]) {
+        if (optionSource !== undefined && !isPlainObject(optionSource)) {
+          issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-task-options', reason: `tasks[${i}].${label} must be an object when present.` });
+          taskOptionsInvalid = true;
+        }
+      }
+      const baseTaskOptions = isPlainObject(task.options) ? task.options : {};
+      const platformTaskOptions = isPlainObject(platformOverride.options) ? platformOverride.options : {};
+      const unknownTaskOptionKeys = [
+        ...Object.keys(baseTaskOptions).filter((key) => !allowedTaskOptionKeys.has(key)),
+        ...Object.keys(platformTaskOptions).filter((key) => !allowedTaskOptionKeys.has(key)),
+      ];
+      for (const key of new Set(unknownTaskOptionKeys)) {
+        issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'unknown-vscode-task-option-key', reason: `Unknown VS Code task option key '${key}' may affect execution semantics.` });
+      }
+      taskShapeBindingBlocked = taskShapeBindingBlocked || unknownTaskOptionKeys.length > 0;
+      for (const [envSource, label] of [[baseTaskOptions.env, 'options.env'], [platformTaskOptions.env, `${platformKey}.options.env`]]) {
+        if (envSource !== undefined && !isPlainObject(envSource)) {
+          issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-task-env', reason: `tasks[${i}].${label} must be an object when present.` });
+          taskOptionsInvalid = true;
+        }
+      }
+      let shellBindingBlocked = false;
+      for (const [shellSource, label] of [[baseTaskOptions.shell, 'options.shell'], [platformTaskOptions.shell, `${platformKey}.options.shell`]]) {
+        if (shellSource === undefined) continue;
+        if (!isPlainObject(shellSource)) {
+          issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-vscode-task-shell', reason: `tasks[${i}].${label} must be an object when present.` });
+          shellBindingBlocked = true;
+        } else if (Object.keys(shellSource).length > 0) {
+          issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'vscode-task-shell-binding', reason: 'A custom VS Code task shell can select or reinterpret the executable and prevents a precise target binding.' });
+          shellBindingBlocked = true;
+        }
+      }
+      const hasEnv = baseTaskOptions.env !== undefined || platformTaskOptions.env !== undefined;
+      const taskOptions = {
+        ...baseTaskOptions,
+        ...platformTaskOptions,
+        ...(hasEnv ? {
+          env: {
+            ...(isPlainObject(baseTaskOptions.env) ? baseTaskOptions.env : {}),
+            ...(isPlainObject(platformTaskOptions.env) ? platformTaskOptions.env : {})
+          }
+        } : {})
+      };
+      const envKeys = collectEnvKeys(taskOptions.env, redactedPath, scope, issues);
+      const cwdResolution = resolveExecutionCwd({ baseDir, cwd: taskOptions.cwd, sourceRef: redactedPath, scope, issues, codePrefix: 'vscode-task-cwd' });
+      const shellCommandLine = task.type === 'shell' || (task.type === undefined && task.isShellCommand === true);
       const resolved = taskCmd !== undefined
-        ? await resolveExecutableTarget({ baseDir, command: taskCmd, args: taskArgs, scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx })
+        ? await resolveExecutableTarget({ baseDir, command: taskCmd, args: taskArgs, scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, executionCwd: cwdResolution.cwd, env: isPlainObject(taskOptions.env) ? taskOptions.env : null, shellCommandLine, bindingBlocked: cwdResolution.blocked || platformOverrideInvalid || taskOptionsInvalid || shellBindingBlocked || taskShapeBindingBlocked || globalExecutionContextBlocked })
         : { command: null, args_summary: [], target_path: null, target_sha256: null, target_status: 'unresolved' };
       if (taskCmd === undefined) {
         issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'vscode-task-no-command', reason: `tasks[${i}] lacks an explicit command.` });
@@ -1734,7 +2070,8 @@ export async function inspectWorkspaceConfiguration(options = {}) {
         triggers,
         issues,
         readHooks,
-        redactionCtx
+        redactionCtx,
+        hostPlatform: options.hostPlatform ?? process.platform
       });
       const addedIssues = issues.slice(issueCountBefore);
       const sourceStatus = addedIssues.some((x) => x.status === 'unsafe') ? 'unsafe'
@@ -1811,6 +2148,26 @@ export async function inspectWorkspaceConfiguration(options = {}) {
   }, redactionCtx);
 
   await validateAgainstTrustSchema('workspace-trust-inventory.schema.json', inventory);
+  logger.emit('DEBUG', '[FIX:verify-sqz-yaml] SQZ mapping checked', {
+    invalid: issues.some(issue => issue.code === 'invalid-context-dedup-sqz-config')
+  });
+  logger.emit('DEBUG', '[FIX:sec-trust-sqz-inventory] runtime SQZ inventory evaluated', {
+    input: 'aifhub.contextDedup',
+    triggers: triggers.filter((trigger) => trigger.id.includes('#contextDedup:sqz')).length,
+    outcome: overallStatus
+  }, (s) => redactText(s, redactionCtx));
+  logger.emit('DEBUG', '[FIX:sec-trust-target-binding] executable target binding evaluated', {
+    input: 'workspace executable triggers',
+    triggers: triggers.length,
+    incompleteOrUnsafeIssues: issues.length,
+    outcome: overallStatus
+  }, (s) => redactText(s, redactionCtx));
+  logger.emit('DEBUG', '[FIX:sec-trust-external-binary] external executable measurement evaluated', {
+    input: 'allowed external executables',
+    measured: triggers.filter((trigger) => trigger.target_path?.startsWith('<external-allowed:') && typeof trigger.target_sha256 === 'string').length,
+    measurementIssues: issues.filter((issue) => issue.code.startsWith('external-binary-')).length,
+    outcome: overallStatus
+  }, (s) => redactText(s, redactionCtx));
   return { ok: true, policy, inventory };
 }
 
@@ -1947,6 +2304,13 @@ export async function evaluateWorkspaceTrust(options = {}) {
     _logger: logger
   });
   const support = qualifyNativeSupport(options.capability ?? options, effectivePolicy.runtime);
+  const { capability } = support;
+  const runtime = effectivePolicy.runtime;
+  const runtimeMatches = capability.runtime === runtime.id
+    && capability.version === runtime.version
+    && capability.transport === runtime.transport
+    && capability.reload_mode === runtime.reload_mode;
+  logger.emit('DEBUG', '[FIX:verify-runtime-binding] host runtime compared with policy', { runtimeMatches });
   const approval = validateExternalApproval(options.approval);
 
   const reasons = [];
@@ -1980,7 +2344,7 @@ export async function evaluateWorkspaceTrust(options = {}) {
   } else if (approval.workspace_scope_id !== inventory.workspace_scope_id) {
     status = 'unapproved';
     reasons.push('workspace-trust-scope-mismatch');
-  } else if (approval.runtime_id !== effectivePolicy.runtime.id || approval.runtime_version !== effectivePolicy.runtime.version) {
+  } else if (!runtimeMatches || approval.runtime_id !== runtime.id || approval.runtime_version !== runtime.version) {
     status = 'stale';
     reasons.push('workspace-trust-runtime-mismatch');
   } else if (Array.isArray(approval.source_scopes)
@@ -2151,12 +2515,22 @@ export async function writeTrustConsumptionReceipt(workspaceRoot, { changeId = n
   return { ok: true, relativePath: relPath, receipt: sanitized };
 }
 
+function requireConsistentDigests(logger, ...values) {
+  const supplied = values.filter(value => value != null);
+  if (new Set(supplied).size > 1) {
+    logger.emit('WARN', '[FIX:324] conflicting expected configuration digests');
+    throw trustError('workspace-trust-expected-digest-conflict', true);
+  }
+}
+
 export async function verifyConsumedConfiguration(options = {}) {
   const checkpoint = options.checkpoint ?? 'pre_dispatch';
   if (!CONSUMPTION_CHECKPOINTS.includes(checkpoint)) throw trustError('invalid-consumption-checkpoint');
+  requireConsistentDigests(options._logger ?? createTrustLogger(options),
+    options.expectedConfigSetDigest, options.expected?.config_set_digest);
   const evaluated = await evaluateWorkspaceTrust(options);
   const expected = options.expected ?? {};
-  const expectedDigest = expected.config_set_digest ?? options.expectedConfigSetDigest ?? evaluated.inventory.config_set_digest;
+  const expectedDigest = options.expectedConfigSetDigest ?? expected.config_set_digest ?? evaluated.inventory.config_set_digest;
   if (!HEX64_RE.test(expectedDigest)) throw trustError('invalid-expected-config-set-digest');
 
   const driftReasons = computeDriftReasons(
@@ -2207,14 +2581,28 @@ export async function verifyConsumedConfiguration(options = {}) {
   return { ok: true, policy: evaluated.policy, inventory: evaluated.inventory, decision: evaluated.decision, consumption, receiptWrite };
 }
 
-function normalizeAdmissionOptions(raw = {}) {
+function normalizeAdmissionOptions(raw, logger) {
   const nested = isPlainObject(raw.workspaceTrust) ? raw.workspaceTrust : null;
-  const merged = nested ? { ...raw, ...nested } : { ...raw };
-  const profile = merged.profile ?? (merged.strict === true ? 'strict' : undefined);
+  const merged = { ...raw };
+  // The host owns the workspace, execution boundary and persisted bindings.
+  if (nested) {
+    requireConsistentDigests(logger, raw.expectedConfigSetDigest, raw.expected?.config_set_digest,
+      nested.expectedConfigSetDigest, nested.expected?.config_set_digest);
+    merged.expectedConfigSetDigest = raw.expectedConfigSetDigest ?? raw.expected?.config_set_digest
+      ?? nested.expectedConfigSetDigest;
+    for (const key of ['policy', 'approval', 'capability', 'expected',
+      'expectedHelperDigest', 'expectedManifestDigest', 'requireVerifiedCustody', 'profileRevision',
+      'profile', 'strict', 'write', 'receiptId']) {
+      if (nested[key] != null) merged[key] = nested[key];
+    }
+  }
+  const strict = [raw, nested].some(source => source?.strict === true || source?.profile === 'strict'
+    || source?.policy?.profile === 'strict' || source?.policyOverrides?.profile === 'strict');
+  const profile = strict ? 'strict' : merged.profile;
   const policyOverrides = {
-    ...(isPlainObject(raw.policyOverrides) ? raw.policyOverrides : {}),
     ...(nested && isPlainObject(nested.policyOverrides) ? nested.policyOverrides : {}),
-    ...(profile && !merged.policy ? { profile } : {})
+    ...(isPlainObject(raw.policyOverrides) ? raw.policyOverrides : {}),
+    ...(profile ? { profile } : {})
   };
   return {
     ...merged,
@@ -2223,8 +2611,11 @@ function normalizeAdmissionOptions(raw = {}) {
 }
 
 export async function assertWorkspaceTrustAdmission(options = {}) {
-  const opts = normalizeAdmissionOptions(options);
-  const logger = opts._logger ?? createTrustLogger(opts);
+  const logger = options._logger ?? createTrustLogger({ ...options, logLevel: options.logLevel ?? options.workspaceTrust?.logLevel });
+  const opts = normalizeAdmissionOptions(options, logger);
+  logger.emit('DEBUG', '[FIX:324] admission inputs', {
+    nested: isPlainObject(options.workspaceTrust), bound: opts.expectedConfigSetDigest != null
+  });
   const passOpts = { ...opts, _logger: logger };
   const result = opts.expected || opts.expectedConfigSetDigest
     ? await verifyConsumedConfiguration(passOpts)
@@ -2257,7 +2648,7 @@ export async function assertWorkspaceTrustAdmission(options = {}) {
     });
   }
 
-  logger.emit('DEBUG', `admission check boundary=${opts.boundary ?? 'unspecified'} outcome=${status}`, {
+  logger.emit('DEBUG', `[FIX:324] admission check boundary=${opts.boundary ?? 'unspecified'} outcome=${status}`, {
     admitted,
     enforcement: decision.enforcement,
     reason_codes: decision.reason_codes
@@ -2267,7 +2658,13 @@ export async function assertWorkspaceTrustAdmission(options = {}) {
     const code = consumption?.drift_reasons?.[0]
       ? `workspace-trust-${consumption.drift_reasons[0].replaceAll('_', '-')}`
       : (decision.reason_codes[0] ?? 'workspace-trust-blocked');
-    throw trustError(code, true);
+    const error = trustError(code, true);
+    error.workspace_trust = {
+      digest: result.inventory.config_set_digest,
+      status,
+      enforcement: decision.enforcement
+    };
+    throw error;
   }
 
   return {
@@ -2282,17 +2679,30 @@ export async function assertWorkspaceTrustAdmission(options = {}) {
   };
 }
 
-export async function buildTrustHandoff(options = {}) {
+async function buildTrustHandoffContext(options = {}) {
+  const logger = options._logger ?? createTrustLogger(options);
+  const passOptions = { ...options, _logger: logger };
   const result = options.expected || options.expectedConfigSetDigest
-    ? await verifyConsumedConfiguration(options)
-    : await evaluateWorkspaceTrust(options);
-  return redactReceipt({
+    ? await verifyConsumedConfiguration(passOptions)
+    : await evaluateWorkspaceTrust(passOptions);
+  const handoff = redactReceipt({
     schema: HANDOFF_SCHEMA,
     redacted: true,
     inventory: result.inventory,
     decision: result.decision,
     ...(result.consumption ? { consumption: result.consumption } : {})
   }, { scopedRoots: result.policy.scoped_roots, extraHome: options.extraHome });
+  logger.emit('DEBUG', '[FIX:sec-trust-handoff] handoff decision evaluated', {
+    input: 'workspace trust handoff',
+    profile: result.policy.profile,
+    admitted: result.decision.admitted,
+    status: result.decision.status
+  });
+  return { handoff, result };
+}
+
+export async function buildTrustHandoff(options = {}) {
+  return (await buildTrustHandoffContext(options)).handoff;
 }
 
 async function readCliJsonInput(workspaceRoot, filePath, useStdin, stdinStream) {
@@ -2428,9 +2838,11 @@ export async function runWorkspaceTrustCommand(argv = process.argv.slice(2), opt
       writeJson({ ok: out.consumption.admitted, consumption: out.consumption, decision: out.decision });
       return out.consumption.admitted ? 0 : 1;
     }
-    const handoff = await buildTrustHandoff(callOptions);
-    writeJson(handoff);
-    return handoff.decision.admitted || parsed.profile !== 'strict' ? 0 : 1;
+    const handoffContext = await buildTrustHandoffContext(callOptions);
+    writeJson(handoffContext.handoff);
+    const strictEffective = handoffContext.result.policy.profile === 'strict';
+    const admittedEffective = handoffContext.handoff.consumption?.admitted ?? handoffContext.handoff.decision.admitted;
+    return admittedEffective || !strictEffective ? 0 : 1;
   } catch (error) {
     const code = error.code ?? error.sddCode ?? 'workspace_trust_error';
     writeJson({ ok: false, error: code });

@@ -86,7 +86,7 @@ aifhub:
 
 Само изменение config **не устанавливает** binary. AIFHub не скачивает `sqz`, не запускает `sqz init`, не ставит hooks, не регистрирует MCP и не меняет agent config. Установите проверенный executable отдельно и укажите его через `sqz.command` либо обеспечьте доступность команды `sqz` в `PATH`.
 
-Runtime запускает фиксированную команду `sqz compress --no-cache` без shell, проверяет лимит входа (1 МиБ в UTF-8) до запуска, ограничивает время и объём вывода. При повреждении ledger читатель получает исходный текст, а следующее чтение использует восстановленную запись. Дочерний процесс получает разрешённые переменные для поиска executable, временных файлов и локали, а также отдельные `HOME`, `USERPROFILE`, `XDG_*` и `SQZ_HOME`. В Windows SQZ v1.3.0 находит `~/.sqz` через platform home API, поэтому одного изменения окружения недостаточно для изоляции кэша. Подтверждённый точный повтор AIFHub может обслужить коротким маркером без второго вызова SQZ. При ошибке запуска, ненулевом коде выхода, таймауте, превышении лимита, некорректном UTF-8 или неожиданном `§ref`/`§delta` читатель получает исходный текст. Диагностика скрывает сырой stderr. Пользовательская статистика SQZ под `~/.sqz` управляется отдельно.
+Runtime запускает фиксированную команду `sqz compress --no-cache` без shell, проверяет лимит входа (1 МиБ в UTF-8) до запуска, ограничивает время и объём вывода. При повреждении ledger читатель получает исходный текст, а следующее чтение использует восстановленную запись. Дочерний процесс получает разрешённые переменные для поиска executable, временных файлов и локали, а также отдельные `HOME`, `USERPROFILE`, `XDG_*` и `SQZ_HOME`. В Windows project-controlled `SystemRoot`/`WINDIR` не наследуются SQZ child: значения, не являющиеся absolute paths вне project root, удаляются из bounded environment, а timeout cleanup выбирает `taskkill.exe` только через validated system root вне project либо стандартный `C:/Windows` fallback, а не через raw attacker-controlled env. В Windows SQZ v1.3.0 находит `~/.sqz` через platform home API, поэтому одного изменения окружения недостаточно для изоляции кэша. Подтверждённый точный повтор AIFHub может обслужить коротким маркером без второго вызова SQZ. При ошибке запуска, ненулевом коде выхода, таймауте, превышении лимита, некорректном UTF-8 или неожиданном `§ref`/`§delta` читатель получает исходный текст. Диагностика скрывает сырой stderr. Пользовательская статистика SQZ под `~/.sqz` управляется отдельно.
 
 ## CLI
 
@@ -116,7 +116,7 @@ Debug diagnostics opt-in: `AIFHUB_CONTEXT_DEDUP_DEBUG=1` пишет bounded line
 
 | Tool | Назначение |
 |---|---|
-| `aifhub.read_file_deduplicated` | Read текущей MCP session; `path` + optional `force`, максимум 1 MiB. |
+| `aifhub.read_file_deduplicated` | Read текущей MCP session; `path` + optional `force`, максимум 1 MiB; credential stores, real `.env` files и private-key material отклоняются до модели. |
 | `aifhub.context_dedup_status` | Public totals без internal session id и ledger path. |
 | `aifhub.context_dedup_purge` | Dry-run по умолчанию; `confirm: true` удаляет только current MCP session. |
 

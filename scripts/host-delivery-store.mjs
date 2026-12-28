@@ -101,10 +101,13 @@ export function frozenRequest(r) {
 }
 export function validateDeliveryRequest(r) {
   fields(r, ['schema', 'request_uuid', 'revision', 'phase', 'slot', 'target', 'identity', 'binding', 'body', 'verdict', 'frozen_evidence',
-    'frozen_digest', 'host', 'attempt_count', 'recovery', 'history', 'transport', 'interval', 'created_at', 'updated_at'], ['release', 'usage', 'usage_scope', 'workspace_trust_digest', 'workspace_trust_status']);
+    'frozen_digest', 'host', 'attempt_count', 'recovery', 'history', 'transport', 'interval', 'created_at', 'updated_at'], ['release', 'usage', 'usage_scope', 'workspace_trust_digest', 'workspace_trust_status', 'workspace_trust_error']);
   requireValue(r.schema === DELIVERY_REQUEST_SCHEMA && phases.includes(r.phase), 'invalid-delivery-state', true);
   if (r.workspace_trust_digest !== undefined) hashOrNull(r.workspace_trust_digest);
   if (r.workspace_trust_status !== undefined) requireValue(trustStatuses.includes(r.workspace_trust_status), 'invalid-delivery-state', true);
+  if (r.workspace_trust_error !== undefined) {
+    requireValue(typeof r.workspace_trust_error === 'string' && /^workspace-trust-[a-z0-9._-]{1,120}$/.test(r.workspace_trust_error), 'invalid-delivery-state', true);
+  }
   // Usage reporting (#270): the sibling pair is written together and absent
   // together; TRANSPORT_KEYS and the zero-initialized transport never carry it
   // (no fabricated zeros). An answer without usage never erases a persisted one.
@@ -139,9 +142,11 @@ export function validateDeliveryRequest(r) {
     requireValue(e.revision > revision && e.revision <= r.revision && phases.includes(e.phase), 'invalid-delivery-state', true); revision = e.revision;
   }
   requireValue(revision === r.revision && r.history.at(-1).phase === r.phase && r.history.at(-1).at === r.updated_at, 'invalid-delivery-state', true);
-  if (r.phase === 'reserved') {
+  const trustBlockedBeforePrepare = r.phase === 'blocked' && r.workspace_trust_error !== undefined && r.identity === null;
+  if (r.phase === 'reserved' || trustBlockedBeforePrepare) {
     requireValue([r.identity, r.binding, r.verdict, r.frozen_evidence, r.frozen_digest].every(v => v === null)
       && r.attempt_count === 0 && r.body.byte_length === 0 && r.body.sha256 === digest(Buffer.alloc(0)), 'invalid-delivery-state', true);
+    requireValue(!trustBlockedBeforePrepare || (r.workspace_trust_status !== undefined && r.workspace_trust_status !== 'admitted'), 'invalid-delivery-state', true);
   } else {
     fields(r.identity, ['request_uuid', 'body_sha256', 'target_kind']);
     requireValue(r.identity.request_uuid === r.request_uuid && r.identity.body_sha256 === r.body.sha256 && r.identity.target_kind === r.target.kind, 'invalid-delivery-state', true);

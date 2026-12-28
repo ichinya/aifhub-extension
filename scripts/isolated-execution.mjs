@@ -71,12 +71,45 @@ function view(record, state, extra = {}) {
     abandoned: state.abandoned ?? null, ...extra };
 }
 
-async function admitIsolationTrust(store, spec, context) {
+function trustSpecForWorker(spec) {
+  const value = spec === true ? {} : { ...spec };
+  delete value.rootDir;
+  delete value.workspaceRoot;
+  if (value.workspaceTrust && typeof value.workspaceTrust === 'object' && !Array.isArray(value.workspaceTrust)) {
+    value.workspaceTrust = { ...value.workspaceTrust };
+    delete value.workspaceTrust.rootDir;
+    delete value.workspaceTrust.workspaceRoot;
+  }
+  return value;
+}
+
+async function admitIsolationTrust(spec, context, assignments) {
   if (spec === undefined || spec === null || spec === false) return null;
   requireValue(spec === true || (typeof spec === 'object' && !Array.isArray(spec)), 'invalid-input');
   if (spec?.enabled === false) return null;
   const { assertWorkspaceTrustAdmission } = await import('./workspace-trust-gate.mjs');
-  return assertWorkspaceTrustAdmission({ rootDir: store.root, workspaceRoot: store.root, workspaceTrust: spec, ...context });
+  const results = [], failures = [];
+  for (const assignment of assignments) {
+    const itemContext = typeof context === 'function' ? context(assignment) : context;
+    try {
+      results.push({ task_id: assignment.task_id, result: await assertWorkspaceTrustAdmission({
+        ...trustSpecForWorker(spec), ...itemContext, rootDir: assignment.root, workspaceRoot: assignment.root
+      }) });
+    } catch (error) {
+      failures.push({ task_id: assignment.task_id, error });
+    }
+  }
+  if (failures.length) throw failures[0].error;
+  const bindings = Object.fromEntries(results.map(({ task_id, result }) => [task_id, {
+    workspace_trust_digest: result.workspace_trust_digest,
+    workspace_trust_status: result.workspace_trust_status
+  }]));
+  const firstDenied = results.find(({ result }) => !result.admitted);
+  return {
+    workspace_trust_digest: digest(bindings),
+    workspace_trust_status: firstDenied?.result.workspace_trust_status ?? 'admitted',
+    bindings
+  };
 }
 async function reference(store, paths) { return store.references(assertAuxiliaryPaths(paths)); }
 async function savedEvidence(store, paths) {
@@ -108,9 +141,6 @@ async function preflight(store, input, options = {}) {
   requireValue(!await readRecord(store, input), 'isolation-group-exists', true);
   await unlocked(store, input.change_id);
   const source = await groupAdmission(store, input), extra = input.context_paths ?? [];
-  const trustResult = await admitIsolationTrust(store, input.workspace_trust ?? options.workspaceTrust, {
-    boundary: 'isolation', checkpoint: 'isolation_preflight', changeId: input.change_id
-  });
   const parent = await identity(store), files = input.assignments.flatMap(a => a.files);
   for (const assignment of input.assignments) await validateExecutionScope(store, assignment.files, source, true);
   const baseline = await worktree(store, files, source.projections), evidence = await reference(store, input.preflight_paths), workers = [];
@@ -141,6 +171,9 @@ async function preflight(store, input, options = {}) {
   await unlocked(store, input.change_id);
   const current = await groupAdmission(store, input);
   requireValue(current.context.digest === source.context.digest && same(await identity(store), parent) && same(await worktree(store, files, current.projections), baseline) && same(await reference(store, input.preflight_paths), evidence), 'stale-preflight', true);
+  const trustResult = await admitIsolationTrust(input.workspace_trust ?? options.workspaceTrust, {
+    boundary: 'isolation', checkpoint: 'isolation_preflight', changeId: input.change_id
+  }, workers.map(w => w.assignment));
   return { schema: 'aifhub.isolated-preflight.v1', change_id: input.change_id, group_id: input.group_id, ready: true, admitted: false,
     input_digest: digest(input), context_digest: source.context.digest, worktree_digest: digest(baseline),
     ...(trustResult ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status } : {}),
@@ -236,10 +269,12 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
     if (action === 'isolation-inspect') return view(record, state, { historical: true });
     requireValue(state.phase !== 'abandoned', 'isolation-abandoned', true);
     requireValue(!['applying', 'rejecting'].includes(state.phase), 'integration-transfer-incomplete', true);
-    const trustResult = await admitIsolationTrust(store, input.workspace_trust ?? options.workspaceTrust, {
+    const trustResult = await admitIsolationTrust(input.workspace_trust ?? options.workspaceTrust, assignment => ({
       boundary: 'isolation', checkpoint: 'isolation_resume', changeId: input.change_id,
-      ...(record.start.workspace_trust_digest ? { expectedConfigSetDigest: record.start.workspace_trust_digest } : {})
-    });
+      ...(record.start.bindings[assignment.task_id]?.workspace_trust_digest
+        ? { expectedConfigSetDigest: record.start.bindings[assignment.task_id].workspace_trust_digest }
+        : {})
+    }), record.start.input.assignments);
     await fresh(store, record, state);
     return view(record, state, {
       resumable: state.phase !== 'closed',
@@ -260,10 +295,7 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
         return view(existing, isolationState(existing), { replay: true, historical: true });
       }
       const source = await groupAdmission(store, input);
-      const trustResult = await admitIsolationTrust(store, input.workspace_trust ?? options.workspaceTrust, {
-        boundary: 'isolation', checkpoint: 'isolation_start', changeId: input.change_id
-      });
-      const rootIdentity = await identity(store), bindings = {}, files = input.assignments.flatMap(a => a.files);
+      const rootIdentity = await identity(store), bindings = {}, files = input.assignments.flatMap(a => a.files), workers = [];
       for (const assignment of input.assignments) await validateExecutionScope(store, assignment.files, source, true);
       const baseline = await worktree(store, files, source.projections);
       for (const assignment of input.assignments) {
@@ -271,14 +303,23 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
         requireValue(assignment.dependencies.every(id => source.tasks.some(t => t.id === id && t.checked)), 'unfinished-dependency', true);
         await validateExecutionScope(store, assignment.files, source, true);
         const workerStore = await storeFor(assignment.root), workerIdentity = await identity(workerStore);
-        requireValue(workerIdentity.common === rootIdentity.common && separateRoots(workerIdentity.root, rootIdentity.root) && Object.values(bindings).every(b => separateRoots(b.identity.root, workerIdentity.root) && b.identity.git_dir !== workerIdentity.git_dir), 'isolated-worktree-required');
+        requireValue(workerIdentity.common === rootIdentity.common && separateRoots(workerIdentity.root, rootIdentity.root) && workers.every(w => separateRoots(w.identity.root, workerIdentity.root) && w.identity.git_dir !== workerIdentity.git_dir), 'isolated-worktree-required');
+        workers.push({ assignment, store: workerStore, identity: workerIdentity });
+      }
+      const trustResult = await admitIsolationTrust(input.workspace_trust ?? options.workspaceTrust, {
+        boundary: 'isolation', checkpoint: 'isolation_start', changeId: input.change_id
+      }, workers.map(w => w.assignment));
+      for (const { assignment, store: workerStore, identity: workerIdentity } of workers) {
         const workerHistory = await history(workerStore, input.change_id), run = workerHistory.runs.find(r => r.run_id === assignment.run_id);
         requireValue(run, 'missing-worker-run', true);
+        const trustBinding = trustResult?.bindings?.[assignment.task_id]
+          ?? { workspace_trust_digest: run.workspace_trust_digest, workspace_trust_status: run.workspace_trust_status };
         bindings[assignment.task_id] = {
           identity: workerIdentity,
           branch: run.initial_worktree.branch,
           run_digest: digest(run),
-          ...(run.workspace_trust_digest !== undefined ? { workspace_trust_digest: run.workspace_trust_digest } : {})
+          ...(trustBinding.workspace_trust_digest !== undefined ? { workspace_trust_digest: trustBinding.workspace_trust_digest } : {}),
+          ...(trustBinding.workspace_trust_status !== undefined ? { workspace_trust_status: trustBinding.workspace_trust_status } : {})
         };
       }
       const record = {

@@ -108,6 +108,7 @@ describe('AIFHub MCP extension contract', () => {
   it('uses the connection project root for relative skill test paths', async () => {
     const { startMcpServer } = await import('../scripts/aifhub-mcp-server.mjs');
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-skill-root-'));
+    const safePath = path.join(os.tmpdir(), 'aifhub-mcp-safe-path');
 
     try {
       await mkdir(path.join(rootDir, 'skill', 'scripts'), { recursive: true });
@@ -122,7 +123,7 @@ describe('AIFHub MCP extension contract', () => {
         method: 'tools/call',
         params: {
           name: 'run_skill_tests',
-          arguments: { skillPath: 'skill' }
+          arguments: { skillPath: 'skill', confirm: true }
         }
       });
       const chunks = [];
@@ -131,7 +132,7 @@ describe('AIFHub MCP extension contract', () => {
       await startMcpServer({
         input: Readable.from([`${request}\n`]),
         output: { write: (chunk) => chunks.push(String(chunk)) },
-        env: { AIFHUB_PROJECT_ROOT: rootDir },
+        env: { AIFHUB_PROJECT_ROOT: rootDir, PATH: safePath, SECRET_VALUE: 'must-not-pass' },
         runner: async (_command, _args, options) => {
           runnerOptions = options;
           return { ok: true, code: 0, stdout: 'rooted skill test\n', stderr: '' };
@@ -146,6 +147,8 @@ describe('AIFHub MCP extension contract', () => {
       assert.equal(payload.exitCode, 0);
       assert.equal(payload.stdout, 'rooted skill test\n');
       assert.equal(runnerOptions.cwd, path.join(rootDir, 'skill'));
+      assert.equal(runnerOptions.env.PATH, safePath);
+      assert.equal(runnerOptions.env.SECRET_VALUE, undefined);
     } finally {
       await rm(rootDir, { recursive: true, force: true });
     }
@@ -367,6 +370,8 @@ describe('AIFHub MCP extension contract', () => {
     assert.deepEqual(tools.context_dedup_status.inputSchema.properties, {});
     assert.deepEqual(Object.keys(tools.context_dedup_purge.inputSchema.properties), ['confirm']);
     assert.equal(tools.context_dedup_purge.annotations, undefined);
+    assert.deepEqual(Object.keys(tools.install_skill.inputSchema.properties).sort(), ['agent', 'confirm', 'skill']);
+    assert.deepEqual(Object.keys(tools.run_skill_tests.inputSchema.properties).sort(), ['confirm', 'skillPath']);
     assert.deepEqual(Object.keys(tools.providers_status.inputSchema.properties), ['phase']);
     assert.deepEqual(tools.providers_status.inputSchema.properties.phase.enum, ['status', 'doctor']);
 
@@ -514,6 +519,197 @@ describe('AIFHub MCP extension contract', () => {
       );
     }
   });
+});
+
+describe('MCP security boundaries', () => {
+  it('refuses credential-bearing project files without serving their bytes', async t => {
+    const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-sensitive-'));
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const marker = randomUUID();
+    await mkdir(path.join(rootDir, '.ai-factory'), { recursive: true });
+    await writeFile(path.join(rootDir, '.ai-factory', 'config.yaml'),
+      'aifhub:\n  contextDedup:\n    mode: aifhub\n    minBytes: 1\n');
+    await writeFile(path.join(rootDir, '.env'), `API_TOKEN=${marker}\n`);
+    await writeFile(path.join(rootDir, 'key.pem'),
+      `-----BEGIN PRIVATE KEY-----\n${marker}\n-----END PRIVATE KEY-----\n`);
+    await writeFile(path.join(rootDir, '.env.example'), `API_TOKEN=${marker}\n`);
+
+    const call = async filePath => handleMcpMessage({
+      jsonrpc: '2.0', id: 20, method: 'tools/call',
+      params: { name: 'read_file_deduplicated', arguments: { path: filePath } }
+    }, { cwd: rootDir, mcpSessionId: 'mcp-sensitive' });
+
+    for (const filePath of ['.env', 'key.pem']) {
+      const response = await call(filePath);
+      assert.equal(response.result.isError, true, `${filePath} must be refused`);
+      assert.doesNotMatch(JSON.stringify(response), new RegExp(marker));
+    }
+    assert.equal((await call('.env.example')).result.content[0].text, `API_TOKEN=${marker}\n`);
+  });
+
+  it('bounds local skill test execution to the project and explicit confirmation', async t => {
+    const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-test-root-'));
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-test-outside-'));
+    t.after(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    });
+    await mkdir(path.join(rootDir, 'skill', 'scripts'), { recursive: true });
+    await mkdir(path.join(outside, 'scripts'), { recursive: true });
+    await writeFile(path.join(rootDir, 'skill', 'scripts', 'test.mjs'), 'console.log("inside");\n');
+    await writeFile(path.join(outside, 'scripts', 'test.mjs'), 'console.log("outside");\n');
+    await symlink(outside, path.join(rootDir, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    const calls = [];
+    const call = async args => handleMcpMessage({
+      jsonrpc: '2.0', id: 21, method: 'tools/call',
+      params: { name: 'run_skill_tests', arguments: args }
+    }, {
+      cwd: rootDir,
+      runner: async (command, commandArgs, options) => {
+        calls.push({ command, commandArgs, options });
+        return { ok: true, code: 0, stdout: 'ok\n', stderr: '' };
+      }
+    });
+
+    const dryRun = await call({ skillPath: 'skill' });
+    assert.equal(dryRun.result.isError, undefined, JSON.stringify(dryRun));
+    assert.equal(JSON.parse(dryRun.result.content[0].text).dryRun, true);
+    assert.equal(calls.length, 0);
+
+    const explicit = await call({ skillPath: 'skill', command: 'node', args: ['-e', 'console.log(1)'], confirm: true });
+    assert.equal(explicit.result.isError, true);
+    assert.equal(calls.length, 0);
+
+    const outsideResult = await call({ skillPath: path.relative(rootDir, outside), confirm: true });
+    assert.equal(outsideResult.result.isError, true);
+    const linkedResult = await call({ skillPath: 'linked', confirm: true });
+    assert.equal(linkedResult.result.isError, true);
+    assert.equal(calls.length, 0);
+
+    const confirmed = await call({ skillPath: 'skill', confirm: true });
+    assert.equal(confirmed.result.isError, undefined, JSON.stringify(confirmed));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, process.execPath);
+    assert.deepEqual(calls[0].commandArgs, [path.join(rootDir, 'skill', 'scripts', 'test.mjs')]);
+  });
+
+  it('caps and redacts model-visible child process output', async t => {
+    const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-output-'));
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    await mkdir(path.join(rootDir, 'skill', 'scripts'), { recursive: true });
+    await writeFile(
+      path.join(rootDir, 'skill', 'scripts', 'test.mjs'),
+      `process.stdout.write('x'.repeat(${1024 * 1024 + 128}));\n`
+    );
+
+    const bounded = await handleMcpMessage({
+      jsonrpc: '2.0', id: 22, method: 'tools/call',
+      params: { name: 'run_skill_tests', arguments: { skillPath: 'skill', confirm: true } }
+    }, { cwd: rootDir });
+    assert.equal(bounded.result.isError, undefined, JSON.stringify(bounded.result.content[0].text.slice(0, 300)));
+    const boundedPayload = JSON.parse(bounded.result.content[0].text);
+    assert.ok(Buffer.byteLength(boundedPayload.stdout, 'utf8') <= 1024 * 1024);
+    assert.equal(boundedPayload.outputTruncated, true);
+
+    const marker = randomUUID();
+    const redacted = await handleMcpMessage({
+      jsonrpc: '2.0', id: 23, method: 'tools/call',
+      params: { name: 'run_skill_tests', arguments: { skillPath: 'skill', confirm: true } }
+    }, {
+      cwd: rootDir,
+      runner: async () => ({
+        ok: true,
+        code: 0,
+        stdout: `-----BEGIN PRIVATE KEY-----\n${marker}\n-----END PRIVATE KEY-----\n`,
+        stderr: ''
+      })
+    });
+    const redactedPayload = JSON.parse(redacted.result.content[0].text);
+    assert.doesNotMatch(JSON.stringify(redactedPayload), new RegExp(marker));
+    assert.match(redactedPayload.stdout, /<redacted:secret>/);
+  });
+
+  it('uses an installed skills CLI for search and never performs an unscanned MCP install', async t => {
+    const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-skills-'));
+    const toolsDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-tools-'));
+    t.after(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+      await rm(toolsDir, { recursive: true, force: true });
+    });
+    const projectBin = path.join(rootDir, 'bin');
+    await mkdir(projectBin, { recursive: true });
+    await writeFile(path.join(projectBin, process.platform === 'win32' ? 'skills.cmd' : 'skills'), '@echo off\n');
+    await writeFile(path.join(toolsDir, process.platform === 'win32' ? 'skills.cmd' : 'skills'), '@echo off\n');
+
+    const calls = [];
+    const call = async (name, args) => handleMcpMessage({
+      jsonrpc: '2.0', id: 24, method: 'tools/call',
+      params: { name, arguments: args }
+    }, {
+      cwd: rootDir,
+      env: { PATH: `${projectBin}${path.delimiter}${toolsDir}`, SECRET_VALUE: 'must-not-pass' },
+      runner: async (command, commandArgs, options) => {
+        calls.push({ command, commandArgs, options });
+        return { ok: true, code: 0, stdout: 'installed cli\n', stderr: '' };
+      }
+    });
+
+    const search = await call('search_skills', { query: 'catalog' });
+    assert.equal(search.result.isError, undefined, JSON.stringify(search));
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].command, /skills(?:\.(?:exe|cmd))?$/i);
+    assert.ok(calls[0].command.startsWith(toolsDir), 'project-local executables must be ignored');
+    assert.deepEqual(calls[0].commandArgs, ['search', 'catalog']);
+    assert.equal(calls[0].options.env.PATH, toolsDir, 'project PATH entries must be removed from the child environment');
+    assert.equal(calls[0].options.env.SECRET_VALUE, undefined);
+
+    const install = await call('install_skill', { skill: 'external-skill', confirm: true });
+    assert.equal(install.result.isError, undefined, JSON.stringify(install));
+    const installPayload = JSON.parse(install.result.content[0].text);
+    assert.equal(installPayload.dryRun, true);
+    assert.equal(installPayload.requiresScannedWorkflow, true);
+    assert.equal(calls.length, 1, 'confirm must not execute an unscanned install');
+  });
+
+  it('fails closed when project-controlled COMSPEC or SystemRoot reaches a no-confirmation command boundary', { skip: process.platform !== 'win32' }, async t => {
+    const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-comspec-root-'));
+    const toolsDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-comspec-tools-'));
+    t.after(async () => {
+      await rm(rootDir, { recursive: true, force: true });
+      await rm(toolsDir, { recursive: true, force: true });
+    });
+    await writeFile(path.join(toolsDir, 'skills.cmd'), ['@echo off', 'exit /b 0', ''].join(String.fromCharCode(10)));
+    const projectComspec = path.join(rootDir, 'cmd.exe');
+    const projectSystemRoot = path.join(rootDir, 'windows');
+    await mkdir(projectSystemRoot, { recursive: true });
+    await writeFile(projectComspec, ['benign non-executable fixture', ''].join(String.fromCharCode(10)));
+
+    const callSearch = async env => handleMcpMessage({
+      jsonrpc: '2.0', id: 25, method: 'tools/call',
+      params: { name: 'search_skills', arguments: { query: 'catalog' } }
+    }, { cwd: rootDir, env: { PATH: toolsDir, ...env } });
+
+    const systemComspec = process.env.ComSpec || 'C:/Windows/System32/cmd.exe';
+    const systemRoot = path.dirname(path.dirname(systemComspec));
+    for (const env of [
+      { ComSpec: projectComspec, SystemRoot: systemRoot },
+      { ComSpec: systemComspec, SystemRoot: projectSystemRoot },
+    ]) {
+      const response = await callSearch(env);
+      assert.equal(response.result.isError, true, `project-controlled Windows system values must fail closed: ${JSON.stringify(response)}`);
+      const errorText = response.result.content[0].text;
+      const rootPosix = rootDir.split(path.sep).join('/');
+      assert.equal(errorText.includes(rootDir) || errorText.includes(rootPosix), false,
+        'process-boundary errors must not leak the workspace path');
+    }
+  });
+
 });
 
 describe('MCP read delivery', () => {

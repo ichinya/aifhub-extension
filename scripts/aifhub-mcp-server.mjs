@@ -1,7 +1,6 @@
 // aifhub-mcp-server.mjs - dependency-free stdio MCP server for AIFHub skill workflows
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, open, readFile } from 'node:fs/promises';
+import { access, open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import readline from 'node:readline';
@@ -14,11 +13,14 @@ import {
   summarizeSession
 } from './context-dedup.mjs';
 import { providerDiagnostics, runProviders } from './aifhub-providers.mjs';
+import { createNoShellProcessRunner, processEnvironment } from './no-shell-process.mjs';
 
 const SERVER_VERSION = '0.1.0';
 const PROTOCOL_VERSION = '2024-11-05';
 const DEFAULT_TIMEOUT_MS = 120000;
 const MCP_READ_LIMIT_BYTES = 1024 * 1024;
+const MCP_PROCESS_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+const PACKAGE_MANIFEST_LIMIT_BYTES = 64 * 1024;
 const DEFAULT_MCP_SESSION_ID = `mcp-${randomUUID()}`;
 
 const TOOL_DEFINITIONS = [
@@ -37,7 +39,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'install_skill',
-    description: 'Prepare or run a skills CLI install command. Defaults to dry run unless confirm is true.',
+    description: 'Prepare a scanned external-skill install handoff. MCP never executes installation.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -45,24 +47,19 @@ const TOOL_DEFINITIONS = [
       properties: {
         skill: { type: 'string', description: 'Skill name or source accepted by the skills CLI.' },
         agent: { type: 'string', description: 'Target skills CLI agent flag value.' },
-        confirm: { type: 'boolean', description: 'When true, execute the install command.' }
+        confirm: { type: 'boolean', description: 'Records an install request; execution still requires the scanned AIF workflow.' }
       }
     }
   },
   {
     name: 'run_skill_tests',
-    description: 'Run tests for a local skill package or a caller-provided test command.',
+    description: 'Dry-run or execute a fixed test entrypoint inside the project root. Requires confirm: true.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        skillPath: { type: 'string', description: 'Local skill directory. Defaults to the current directory.' },
-        command: { type: 'string', description: 'Explicit test command executable.' },
-        args: {
-          type: 'array',
-          description: 'Arguments for the explicit test command.',
-          items: { type: 'string' }
-        }
+        skillPath: { type: 'string', description: 'Project-relative skill directory. Defaults to the project root.' },
+        confirm: { type: 'boolean', description: 'When true, execute the detected local test entrypoint.' }
       }
     }
   },
@@ -131,9 +128,209 @@ const TOOL_DEFINITIONS = [
   }
 ];
 
-function commandName(command) {
-  if (process.platform !== 'win32') return command;
-  return command.endsWith('.cmd') ? command : `${command}.cmd`;
+const PRIVATE_KEY_PATTERN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+const SECRET_VALUE_PATTERNS = [
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bASIA[0-9A-Z]{16}\b/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  /\bsk-[A-Za-z0-9_-]{20,}\b/g
+];
+const ANSI_ESCAPE_PATTERN = /\x1B\[[0-?]*[ -/]*[@-~]/g;
+const CONTROL_CHARACTER_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
+
+function normalizedRelativePath(value) {
+  return String(value ?? '').replace(/\\/g, '/').normalize('NFKC').toLowerCase();
+}
+
+function sensitiveFileReason(relativePath) {
+  const normalized = normalizedRelativePath(relativePath).replace(/^\/+/, '');
+  const parts = normalized.split('/').filter(Boolean);
+  const base = parts.at(-1) ?? '';
+  const credentialConfig = new Set(['.npmrc', '.pypirc', '.netrc', '.git-credentials']);
+  const privateKeyNames = /^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(?:\.|$)|\.(pem|key|p12|pfx|jks|keystore|ppk)$/i;
+
+  if ((base === '.env' || base === '.envrc' || base.startsWith('.env.'))
+    && !/^\.env\.(example|sample|template)(?:\.|$)/.test(base)) return 'environment-file';
+  if (privateKeyNames.test(base)) return 'private-key-material';
+  if (credentialConfig.has(base) || base === 'credentials') return 'credential-file';
+  if (parts.includes('.ssh') || parts.includes('.aws') || parts.includes('.azure') || parts.includes('.kube')
+    || parts.includes('.gnupg')) return 'credential-store';
+  if (normalized.includes('/.docker/config.json') || normalized === '.docker/config.json'
+    || normalized.includes('/.config/gh/hosts.yml') || normalized === '.config/gh/hosts.yml'
+    || normalized.includes('/.config/gcloud/')) return 'credential-store';
+  return null;
+}
+
+function containsSensitiveMaterial(text) {
+  const value = String(text ?? '');
+  PRIVATE_KEY_PATTERN.lastIndex = 0;
+  if (PRIVATE_KEY_PATTERN.test(value)) return true;
+  return SECRET_VALUE_PATTERNS.some((pattern) => {
+    pattern.lastIndex = 0;
+    return pattern.test(value);
+  });
+}
+
+function redactSensitiveMaterial(text) {
+  let result = String(text ?? '').replace(ANSI_ESCAPE_PATTERN, '');
+  PRIVATE_KEY_PATTERN.lastIndex = 0;
+  result = result.replace(PRIVATE_KEY_PATTERN, '<redacted:secret>');
+  for (const pattern of SECRET_VALUE_PATTERNS) {
+    pattern.lastIndex = 0;
+    result = result.replace(pattern, '<redacted:secret>');
+  }
+  return result.replace(CONTROL_CHARACTER_PATTERN, '');
+}
+
+function capUtf8Text(text, limitBytes) {
+  const buffer = Buffer.from(String(text ?? ''), 'utf8');
+  if (buffer.length <= limitBytes) return { text: buffer.toString('utf8'), truncated: false };
+  return { text: buffer.subarray(0, limitBytes).toString('utf8'), truncated: true };
+}
+
+function debugMcpFix(options, event, fields = {}) {
+  const environment = options.env ?? process.env;
+  if (options.logFix !== true && environment.AIFHUB_MCP_DEBUG !== '1') return;
+  const logger = options.logger ?? console.error;
+  logger(`[FIX:sec-mcp-boundary] ${event} ${JSON.stringify(fields)}`);
+}
+
+function isInsideDirectory(candidate, root) {
+  const normalize = value => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const relative = path.relative(normalize(root), normalize(candidate));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function canonicalizeEnvironmentKey(env, canonicalKey) {
+  let found = false;
+  let value;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() !== canonicalKey.toUpperCase()) continue;
+    if (!found) value = env[key];
+    found = true;
+    delete env[key];
+  }
+  if (found) env[canonicalKey] = value;
+  return { found, value };
+}
+
+async function resolveTrustedOutsideProject(value, projectRoot, label) {
+  if (typeof value !== 'string' || value.trim().length === 0 || !path.isAbsolute(value)) {
+    throw new Error(`${label} must be a trusted absolute path outside the project root.`);
+  }
+  const resolvedValue = await realpath(value).catch(() => path.resolve(value));
+  const resolvedRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+  if (isInsideDirectory(resolvedValue, resolvedRoot)) {
+    throw new Error(`${label} must resolve outside the project root.`);
+  }
+  return resolvedValue;
+}
+
+async function validateWindowsSystemEnvironment(env, projectRoot) {
+  if (process.platform !== 'win32') return;
+
+  const comspec = canonicalizeEnvironmentKey(env, 'ComSpec');
+  const comspecCandidate = comspec.found ? comspec.value : process.env.ComSpec;
+  const resolvedComspec = await resolveTrustedOutsideProject(comspecCandidate, projectRoot, 'COMSPEC');
+  if (path.win32.basename(resolvedComspec).toLowerCase() !== 'cmd.exe') {
+    throw new Error('COMSPEC must resolve to the trusted Windows cmd.exe outside the project root.');
+  }
+  if (!await stat(resolvedComspec).then(info => info.isFile()).catch(() => false)) {
+    throw new Error('COMSPEC must resolve to an existing trusted cmd.exe file.');
+  }
+  env.ComSpec = resolvedComspec;
+
+  for (const canonicalKey of ['SystemRoot', 'WINDIR']) {
+    const entry = canonicalizeEnvironmentKey(env, canonicalKey);
+    if (!entry.found) continue;
+    const resolvedDirectory = await resolveTrustedOutsideProject(entry.value, projectRoot, canonicalKey);
+    if (!await stat(resolvedDirectory).then(info => info.isDirectory()).catch(() => false)) {
+      throw new Error(`${canonicalKey} must resolve to an existing directory outside the project root.`);
+    }
+    env[canonicalKey] = resolvedDirectory;
+  }
+}
+
+async function resolveInstalledCommand(name, { cwd, env, projectRoot }) {
+  if (!/^[a-z0-9_.-]+$/i.test(name)) return null;
+  const environment = env ?? process.env;
+  const pathKey = Object.keys(environment).find((key) => key.toLowerCase() === 'path');
+  const root = path.resolve(projectRoot ?? cwd ?? process.cwd());
+  const launchCwd = path.resolve(cwd ?? root);
+  for (const directory of String(environment[pathKey] ?? '').split(path.delimiter)) {
+    if (!directory || !path.isAbsolute(directory)) continue;
+    const resolvedDirectory = await realpath(directory).catch(() => path.resolve(directory));
+    if (isInsideDirectory(resolvedDirectory, root) || isInsideDirectory(resolvedDirectory, launchCwd)) continue;
+    const candidates = process.platform === 'win32'
+      ? [`${name}.exe`, `${name}.cmd`, name]
+      : [name];
+    for (const candidateName of candidates) {
+      const candidate = path.join(resolvedDirectory, candidateName);
+      try {
+        if ((await stat(candidate)).isFile()) return candidate;
+      } catch { /* Continue through the explicit PATH. */ }
+    }
+  }
+  return null;
+}
+
+function processResultForModel(result) {
+  const code = result?.code ?? result?.exitCode ?? null;
+  const outputTruncated = result?.outputTruncated === true
+    || result?.stdoutTruncated === true
+    || result?.stderrTruncated === true;
+  const stderrParts = [String(result?.stderr ?? '')];
+  if (result?.timedOut === true) stderrParts.push('Process timed out.');
+  if (typeof result?.processCode === 'string' && result.processCode) stderrParts.push(`process-error:${result.processCode}`);
+  if (outputTruncated) stderrParts.push('Process output exceeded the 1 MiB model-visible limit.');
+  const stdout = capUtf8Text(redactSensitiveMaterial(result?.stdout), MCP_PROCESS_OUTPUT_LIMIT_BYTES);
+  const stderr = capUtf8Text(redactSensitiveMaterial(stderrParts.filter(Boolean).join('\n')), MCP_PROCESS_OUTPUT_LIMIT_BYTES);
+  return {
+    ok: result?.ok === true || (code === 0 && result?.processCode == null && result?.timedOut !== true),
+    code,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    outputTruncated: outputTruncated || stdout.truncated || stderr.truncated
+  };
+}
+
+async function filteredProcessEnvironment(options, { cwd, projectRoot } = {}) {
+  const env = processEnvironment(options.env ?? process.env);
+  const root = path.resolve(projectRoot ?? cwd ?? options.cwd ?? process.cwd());
+  if (process.platform === 'win32') {
+    canonicalizeEnvironmentKey(env, 'PATH');
+    canonicalizeEnvironmentKey(env, 'PATHEXT');
+    try {
+      await validateWindowsSystemEnvironment(env, root);
+    } catch (error) {
+      debugMcpFix(options, 'process-boundary-error', { input: 'windows-system-environment', error: 'untrusted-system-root-or-comspec' });
+      throw error;
+    }
+  }
+
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path');
+  if (!pathKey) return env;
+  const launchCwd = path.resolve(cwd ?? root);
+  const safeDirectories = [];
+  for (const directory of String(env[pathKey]).split(path.delimiter)) {
+    if (!directory || !path.isAbsolute(directory)) continue;
+    const resolvedDirectory = await realpath(directory).catch(() => path.resolve(directory));
+    if (isInsideDirectory(resolvedDirectory, root) || isInsideDirectory(resolvedDirectory, launchCwd)) continue;
+    safeDirectories.push(directory);
+  }
+  env[pathKey] = safeDirectories.join(path.delimiter);
+  debugMcpFix(options, 'process-environment-filtered', {
+    input: 'process-environment',
+    pathEntries: safeDirectories.length,
+    windowsSystemEnvironmentValidated: process.platform === 'win32'
+  });
+  return env;
 }
 
 function assertString(value, name) {
@@ -141,14 +338,6 @@ function assertString(value, name) {
     throw new Error(`${name} must be a non-empty string`);
   }
   return value.trim();
-}
-
-function assertStringArray(value, name) {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
-    throw new Error(`${name} must be an array of strings`);
-  }
-  return value;
 }
 
 function textResult(text) {
@@ -223,52 +412,22 @@ function jsonText(value) {
   return JSON.stringify(value, null, 2);
 }
 
-function runCommand(command, args, options = {}) {
+async function runCommand(command, args, options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
   const cwd = options.cwd || process.cwd();
-
-  return new Promise((resolve) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: process.env,
-      shell: false,
-      windowsHide: true
-    });
-
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGTERM');
-      resolve({
-        ok: false,
-        code: null,
-        stdout,
-        stderr: `${stderr}${stderr ? '\n' : ''}Timed out after ${timeoutMs}ms`
-      });
-    }, timeoutMs);
-
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
-    });
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ ok: false, code: null, stdout, stderr: err.message });
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ ok: code === 0, code, stdout, stderr });
-    });
+  const env = await filteredProcessEnvironment(options, { cwd, projectRoot: options.projectRoot });
+  const runner = options.processRunner ?? createNoShellProcessRunner({
+    environment: env,
+    comSpec: env.ComSpec
   });
+  const result = await runner({
+    command,
+    args,
+    cwd,
+    timeoutMs,
+    maxBuffer: MCP_PROCESS_OUTPUT_LIMIT_BYTES
+  });
+  return processResultForModel(result);
 }
 
 async function hasFile(filePath) {
@@ -280,100 +439,131 @@ async function hasFile(filePath) {
   }
 }
 
+async function installedCommand(name, options, cwd, projectRoot) {
+  const resolver = options.commandResolver
+    ?? ((value) => resolveInstalledCommand(value, { cwd, env: options.env, projectRoot }));
+  const resolved = await resolver(name, { cwd, env: options.env, projectRoot });
+  if (!resolved) {
+    debugMcpFix(options, 'process-boundary-error', { input: name, error: 'installed-cli-unavailable' });
+    throw new Error(`${name} is unavailable; MCP uses an installed executable and never downloads one.`);
+  }
+  return resolved;
+}
+
 async function searchSkills(args, options = {}) {
+  assertAllowedKeys(args, ['query', 'limit']);
   const query = assertString(args.query, 'query');
   const limit = Number.isInteger(args.limit) ? args.limit : 10;
+  if (limit < 1 || limit > 50) throw new Error('limit must be an integer from 1 through 50');
+  const rootDir = path.resolve(options.cwd ?? process.cwd());
+  const command = await installedCommand('skills', options, rootDir, rootDir);
   const runner = options.runner || runCommand;
-  const result = await runner(commandName('npx'), ['-y', 'skills', 'search', query], {
-    cwd: options.cwd ?? process.cwd(),
-    timeoutMs: DEFAULT_TIMEOUT_MS
+  const result = processResultForModel(await runner(command, ['search', query], {
+    cwd: rootDir,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    env: await filteredProcessEnvironment(options, { cwd: rootDir, projectRoot: rootDir }),
+    projectRoot: rootDir
+  }));
+  debugMcpFix(options, 'process-boundary', {
+    input: 'search_skills',
+    exitCode: result.code,
+    outputTruncated: result.outputTruncated
   });
 
   return textResult(jsonText({
     query,
     requestedLimit: limit,
-    command: 'npx -y skills search <query>',
+    command: 'skills search <query>',
     exitCode: result.code,
     stdout: result.stdout,
-    stderr: result.stderr
+    stderr: result.stderr,
+    outputTruncated: result.outputTruncated
   }));
 }
 
 async function installSkill(args, options = {}) {
+  assertAllowedKeys(args, ['skill', 'agent', 'confirm']);
   const skill = assertString(args.skill, 'skill');
   const agent = typeof args.agent === 'string' && args.agent.trim() ? args.agent.trim() : null;
-  const commandArgs = ['-y', 'skills', 'install'];
-  if (agent) {
-    commandArgs.push('--agent', agent);
-  }
+  const commandArgs = ['install'];
+  if (agent) commandArgs.push('--agent', agent);
   commandArgs.push(skill);
-
-  if (args.confirm !== true) {
-    return textResult(jsonText({
-      dryRun: true,
-      reason: 'Set confirm: true to execute the install command.',
-      command: ['npx', ...commandArgs].join(' ')
-    }));
-  }
-
-  const runner = options.runner || runCommand;
-  const result = await runner(commandName('npx'), commandArgs, {
-    cwd: options.cwd ?? process.cwd(),
-    timeoutMs: DEFAULT_TIMEOUT_MS
+  debugMcpFix(options, 'skill-acquisition', {
+    input: 'install_skill',
+    confirmRequested: args.confirm === true,
+    outcome: 'scanned-workflow-required'
   });
+
   return textResult(jsonText({
-    dryRun: false,
-    skill,
-    agent,
-    exitCode: result.code,
-    stdout: result.stdout,
-    stderr: result.stderr
+    dryRun: true,
+    requiresScannedWorkflow: true,
+    confirmRequested: args.confirm === true,
+    reason: 'MCP never executes external skill installs. Run this command through the AIF workflow so security-scan.py can evaluate the installed path and cleanup-blocked-skill.py can remove a blocked result.',
+    command: ['skills', ...commandArgs].join(' ')
   }));
 }
 
-async function resolveTestCommand(skillPath, args) {
-  const explicitCommand = typeof args.command === 'string' && args.command.trim() ? args.command.trim() : null;
-  if (explicitCommand) {
-    return {
-      command: commandName(explicitCommand),
-      args: assertStringArray(args.args, 'args')
-    };
-  }
-
+async function resolveTestCommand(skillPath, options = {}) {
+  const projectRoot = options.projectRoot ?? skillPath;
   const packageJsonPath = path.join(skillPath, 'package.json');
   if (await hasFile(packageJsonPath)) {
-    const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf8'));
+    const packageTarget = await resolveCanonicalTarget(projectRoot, packageJsonPath);
+    const packageJson = JSON.parse(await readCappedText(packageTarget.absolutePath, PACKAGE_MANIFEST_LIMIT_BYTES, open));
     if (packageJson.scripts && typeof packageJson.scripts.test === 'string') {
-      return { command: commandName('npm'), args: ['test'] };
+      const npm = await installedCommand('npm', options, skillPath, projectRoot);
+      return { command: npm, args: ['test'] };
     }
   }
 
   const testScript = path.join(skillPath, 'scripts', 'test.mjs');
   if (await hasFile(testScript)) {
-    return { command: commandName('node'), args: [testScript] };
+    const scriptTarget = await resolveCanonicalTarget(projectRoot, testScript);
+    if (!(await stat(scriptTarget.absolutePath)).isFile()) throw new Error('scripts/test.mjs must resolve to a file inside the project root');
+    return { command: process.execPath, args: [scriptTarget.absolutePath] };
   }
 
-  throw new Error('No test command detected. Provide command and args explicitly.');
+  throw new Error('No supported test entrypoint detected. Use package.json scripts.test or scripts/test.mjs inside the project.');
 }
 
 async function runSkillTests(args, options = {}) {
-  const skillPath = path.resolve(
-    options.cwd ?? process.cwd(),
-    typeof args.skillPath === 'string' && args.skillPath ? args.skillPath : '.'
-  );
-  const testCommand = await resolveTestCommand(skillPath, args);
+  assertAllowedKeys(args, ['skillPath', 'confirm']);
+  const rootDir = path.resolve(options.cwd ?? process.cwd());
+  const target = await resolveCanonicalTarget(rootDir, typeof args.skillPath === 'string' && args.skillPath ? args.skillPath : '.');
+  const metadata = await stat(target.absolutePath);
+  if (!metadata.isDirectory()) throw new Error('skillPath must resolve to a directory inside the project root');
+  const testCommand = await resolveTestCommand(target.absolutePath, { ...options, projectRoot: rootDir });
+
+  if (args.confirm !== true) {
+    debugMcpFix(options, 'process-boundary', { input: 'run_skill_tests', outcome: 'dry-run' });
+    return textResult(jsonText({
+      dryRun: true,
+      requiresConfirmation: true,
+      skillPath: target.absolutePath,
+      command: [testCommand.command, ...testCommand.args].join(' ')
+    }));
+  }
+
   const runner = options.runner || runCommand;
-  const result = await runner(testCommand.command, testCommand.args, {
-    cwd: skillPath,
-    timeoutMs: DEFAULT_TIMEOUT_MS
+  const result = processResultForModel(await runner(testCommand.command, testCommand.args, {
+    cwd: target.absolutePath,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    env: await filteredProcessEnvironment(options, { cwd: target.absolutePath, projectRoot: rootDir }),
+    projectRoot: rootDir
+  }));
+  debugMcpFix(options, 'process-boundary', {
+    input: 'run_skill_tests',
+    exitCode: result.code,
+    outputTruncated: result.outputTruncated
   });
 
   return textResult(jsonText({
-    skillPath,
+    dryRun: false,
+    skillPath: target.absolutePath,
     command: [testCommand.command, ...testCommand.args].join(' '),
     exitCode: result.code,
     stdout: result.stdout,
-    stderr: result.stderr
+    stderr: result.stderr,
+    outputTruncated: result.outputTruncated
   }));
 }
 
@@ -404,10 +594,19 @@ async function readFileDeduplicated(args, options = {}) {
   assertAllowedKeys(args, ['path', 'force']);
   const filePath = assertString(args.path, 'path');
   const dedup = options.contextDedup ?? { recordRead, summarizeSession, purgeSession };
-  const rootDir = options.cwd ?? process.cwd();
+  const rootDir = path.resolve(options.cwd ?? process.cwd());
   const policy = await readContextDedupPolicy({ rootDir });
   const target = await resolveCanonicalTarget(rootDir, filePath);
+  const sensitiveReason = sensitiveFileReason(target.relativePath);
+  if (sensitiveReason) {
+    debugMcpFix(options, 'sensitive-read-refused', { input: 'read_file_deduplicated', reason: sensitiveReason });
+    throw new Error('read_file_deduplicated refuses credential-bearing or private-key files; use a secret store or an explicit local viewer.');
+  }
   const content = await readCappedText(target.absolutePath, MCP_READ_LIMIT_BYTES, options.openFile ?? open);
+  if (containsSensitiveMaterial(content)) {
+    debugMcpFix(options, 'sensitive-read-refused', { input: 'read_file_deduplicated', reason: 'credential-pattern' });
+    throw new Error('read_file_deduplicated refuses files containing private-key or credential material.');
+  }
   const result = await dedup.recordRead({
     filePath,
     content,

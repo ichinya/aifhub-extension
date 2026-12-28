@@ -17,7 +17,7 @@ Gate не является системой разрешений, sandbox, malwa
 | consumption verifier | повторно сравнивает approved inventory/digest перед dispatch/reload и строит `workspace_trust_consumption.v1` | optional redacted receipt, никогда не approval store |
 | CLI/integration adapters | expose `inspect`, `evaluate`, `verify-consumed`, `handoff` и opt-in execution/delivery/isolation checkpoints | адаптеры передают входные данные, но не расширяют trust decision |
 
-`AgentConfigurationIntegrityPolicy` — версионируемый closed-schema input. Основные поля: `schema`, `profile`, `require_pre_bootstrap_enforcement`, `runtime` (`id`, `version`, `transport`, `reload_mode`), `scan_scopes`, `agreed_formats`, `allowed_external_executables`, `scoped_roots`, `max_files` и `max_total_bytes`. Unknown keys отклоняются схемой. `allowed_external_executables` не превращает внешний binary в trusted automatically: это explicit allowlist binding для inventory resolution, а owner approval всё равно обязателен в strict mode.
+`AgentConfigurationIntegrityPolicy` — версионируемый closed-schema input. Основные поля: `schema`, `profile`, `require_pre_bootstrap_enforcement`, `runtime` (`id`, `version`, `transport`, `reload_mode`), `scan_scopes`, `agreed_formats`, `allowed_external_executables`, `scoped_roots`, `max_files` и `max_total_bytes`. Unknown keys отклоняются схемой. `allowed_external_executables` не превращает внешний binary в trusted automatically: это explicit allowlist binding для inventory resolution, а owner approval всё равно обязателен в strict mode. Binding выполняется по canonical `realpath`; inspector сам измеряет байты executable через bounded/no-symlink/no-hardlink read. `binary_sha256` из policy используется только как cross-check measured bytes и никогда не копируется в inventory как наблюдение. Bare PATH command не считается pinned по одному `id` allowlist entry: без точного canonical executable target он остаётся `unresolved`.
 
 ## Модель Допуска
 
@@ -90,7 +90,7 @@ Exit contract:
 | `inspect` | inventory построен, включая honest `incomplete`/`unsupported` | blocked filesystem/custody error | invalid input/internal contract error |
 | `evaluate` | admitted или advisory report | strict decision not admitted/blocked | invalid arguments/input |
 | `verify-consumed` | consumption admitted | consumption stale/not admitted/blocked | invalid arguments/input |
-| `handoff` | admitted или non-strict report | strict decision not admitted/blocked | invalid arguments/input |
+| `handoff` | admitted или non-strict report | strict effective admission not admitted/blocked (`consumption`, когда она present, иначе `decision`) | invalid arguments/input |
 
 ## Approval Принадлежит Внешнему Host
 
@@ -123,18 +123,18 @@ Approval — caller-supplied binding, а не файл, который extension
 
 `strict` не становится admitted только потому, что найденная конфигурация benign. Без `approval` статус остаётся `unapproved`. Без доступного pre-bootstrap enforcement статус `unavailable`. Без externally verified helper digest статус `blocked` с `workspace-trust-helper-unverified`.
 
-`--profile strict` и другие explicit CLI overrides имеют приоритет над значениями в `--policy`. Это часть binding: изменение profile меняет `policy_digest`, поэтому approval должен быть выпущен для inventory, построенного с той же эффективной policy.
+`--profile strict` и другие explicit CLI overrides имеют приоритет над значениями в `--policy`. Это часть binding: изменение profile меняет `policy_digest`, поэтому approval должен быть выпущен для inventory, построенного с той же эффективной policy. CLI exit decision использует effective profile после merge `--input`/`--policy`/flags: strict denial не может вернуть success только потому, что strict был задан в policy/input без повторного `--profile strict`. Для `handoff` admission тоже effective: если consumption receipt присутствует, exit смотрит на `consumption.admitted`, а не только на base `decision.admitted`.
 
 ## Native Capability Matrix
 
-Gate не предполагает, что host умеет blocking enforcement. Caller передаёт observed capability; unsupported combinations остаются `unavailable`.
+Хост передаёт фактические параметры запуска в `capability`. Перед допуском и при повторной проверке gate сверяет `runtime`, `version`, `transport` и `reload_mode` с политикой. Для пропущенных полей используются значения политики. Если хост сообщил другое значение, действующее одобрение получает статус `stale` с причиной `workspace-trust-runtime-mismatch`. Сверьте политику с параметрами запуска и заново получите одобрение для новой конфигурации.
 
 | Capability axis | Честная квалификация |
 |---|---|
 | `interactive` + `hook_installed` | возможен `host_hook` до bootstrap |
-| `interactive` + protected approved-config view | возможен `approved_config_view`, если hook/blocking path отсутствует |
+| Защищённое представление конфигурации | Для `approved_config_view` нужны `protected_config_view: true` и `hook_installed: true`. В режиме `live-reload` также требуется `live_reload_interception: true`. Без перехвата результатом будет `unavailable`. |
 | `headless` | по умолчанию `headless_setting_sources_isolation: false`; только явное host evidence может установить `true` |
-| `sdk` | транспорт сам по себе не доказывает enforcement; нужен observed hook/protected view |
+| `sdk` | Хост должен подтвердить установку перехватчика. Транспорт сам по себе не гарантирует проверку. |
 | `cli-dispatch` | обычно не имеет pre-bootstrap hook, если host не передал доказанную capability |
 | `restart` reload | допуск должен быть проверен до restart; restart сам не пересматривает уже загруженную конфигурацию |
 | `live-reload` | `unavailable`, пока host не подтвердил `live_reload_interception` |
@@ -146,6 +146,8 @@ Live host qualification в v1 — `NOTRUN`: gate не запускает real Cl
 
 ## Inventory, Formats И Drift
 
+В `aifhub.contextDedup.sqz` поддерживается только поле `command` с непустой строкой. В режиме `mode: sqz` без явной команды инспектор учитывает стандартную команду `sqz`. Если обнаружены незакрытые кавычки, повтор ключа, неизвестное поле SQZ или неверный тип команды, инвентаризация возвращает `unsupported` с кодом `invalid-context-dedup-sqz-config`. Исправьте YAML до повторной проверки.
+
 В v1 поддерживаются closed subsets:
 
 - `.ai-factory.json` и `.ai-factory/config.yaml`;
@@ -156,7 +158,9 @@ Live host qualification в v1 — `NOTRUN`: gate не запускает real Cl
 - Cursor `.cursor/mcp.json`;
 - instruction-only `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.cursorrules`, `.cursor/rules/*.md`.
 
-`SOURCE_FORMAT_MATRIX` фиксирует для каждого format id runtime, candidate path или bounded directory glob, category (`executable_trigger`/`instruction_only`) и допустимые scopes. Canonical scan order — `managed`, `user`, `parent`, `project`, `local`; фактический `precedence_order` содержит только найденные источники в детерминированном порядке. Managed/user/parent roots не угадываются из home: caller передаёт bounded `scoped_roots` descriptors с labels, а serialized output использует redacted `<managed-root:label>`/`<user-root:label>`/`<parent-root:label>` references. Неизвестные critical keys, duplicate JSON, JSONC comments, unsupported TOML array-of-tables, dynamic shell targets, opaque package-manager launchers и unpinned external executables не считаются clean.
+`SOURCE_FORMAT_MATRIX` фиксирует для каждого format id runtime, candidate path или bounded directory glob, category (`executable_trigger`/`instruction_only`) и допустимые scopes. Canonical scan order — `managed`, `user`, `parent`, `project`, `local`; фактический `precedence_order` содержит только найденные источники в детерминированном порядке. Managed/user/parent roots не угадываются из home: caller передаёт bounded `scoped_roots` descriptors с labels, а serialized output использует redacted `<managed-root:label>`/`<user-root:label>`/`<parent-root:label>` references. Неизвестные critical keys, duplicate JSON, JSONC comments, unsupported TOML array-of-tables, dynamic shell targets, opaque package-manager launchers (даже если среди args есть literal local script — сам launcher/package/interpreter всё равно unpinned) и unpinned external executables не считаются clean.
+
+Target binding использует effective execution context, а не только базовую директорию source file: relative MCP script args разрешаются через literal server `cwd` внутри inspected root, а VS Code tasks используют override для текущей host platform (`windows`/`osx`/`linux`) до base fallback, при этом platform `options.env` merged по ключам с base env, как в VS Code, а opaque task types outside literal `process`/`shell` execution, custom `options.shell`, unknown execution-affecting task keys или unsupported top-level execution context рядом с `tasks[]` делают binding unprovable; simple literal `process`/`shell` tasks остаются measurable только в bounded token alphabet без whitespace/quoting ambiguity, потому что shell metacharacters и expansion уже переводят target в `dynamic`/`unresolved`. Interpreter preload/module flags (`-r`, `--require`, `--import`, `-m`), leading loader/mode options, loader-affecting env keys (`PATH`, `NODE_OPTIONS`, `COMSPEC`, `SystemRoot`/`SYSTEMROOT`, preload и shell variables), opaque `envFile`, Windows `%VAR%`/`!VAR!`/`$env:` expansion и shell tilde/glob/brace expansion не позволяют доказать один precise executable target и поэтому дают `unresolved`/`dynamic`, а не hash неправильного или incomplete file. Relative executable target в `managed`/`user`/`parent` scoped config также остаётся `unresolved`: у такого источника нет одной unambiguous host execution cwd, поэтому gate не приписывает approval байтам из scoped root или project root наугад. Runtime-active SQZ inventory повторяет indentation/default semantics фактического `context-dedup` parser: implicit `sqz` в активном `mode: sqz` инвентаризируется, но как bare PATH executable остаётся unresolved до explicit canonical binding.
 
 OpenCode hashing строго byte-exact. Добавление или изменение `$schema` в `opencode.json` меняет raw SHA-256 и инвалидирует прежний approval. Это intentional behavior для OpenCode V1; approved V2 shape также хэшируется byte-exact.
 
@@ -207,6 +211,10 @@ Caller передаёт `{ policy, approval?, capability?, expected? }` чере
 - не заменяет `/aif-security-checklist`, review, verification или host sandboxing.
 
 ## Troubleshooting
+
+По умолчанию инспектор пишет предупреждения и ошибки в `stderr` (`LOG_LEVEL=warn`). Для подробной диагностики задайте `LOG_LEVEL=debug` на время запуска. Допустимы также `verbose`, `info`, `standard`, `warning`, `error` и `silent`. Незнакомое значение вызывает ошибку `invalid-log-level`.
+
+Для диагностики отказа при доставке задайте `AIFHUB_HOST_DELIVERY_DEBUG=1` в окружении процесса доставки. В `stderr` появится запись `[FIX:sec-delivery-inspect]` с кодом ошибки, этапом проверки и признаками `inspect` и `persisted`. Переключатель независим от `LOG_LEVEL` и по умолчанию выключен. После диагностики удалите переменную из окружения.
 
 | Symptom | Meaning | Action |
 |---|---|---|

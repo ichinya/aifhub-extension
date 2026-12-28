@@ -25,6 +25,27 @@ async function admitDeliveryTrust(s, spec, context) {
   return assertWorkspaceTrustAdmission({ rootDir: s.root, workspaceRoot: s.root, workspaceTrust: spec, ...context });
 }
 
+const isWorkspaceTrustError = error => typeof error?.code === 'string' && error.code.startsWith('workspace-trust-');
+const trustBlockedBeforePrepare = r => r.phase === 'blocked' && r.workspace_trust_error !== undefined && r.identity === null;
+
+function debugDeliveryFix(event, fields) {
+  if (process.env.AIFHUB_HOST_DELIVERY_DEBUG !== '1') return;
+  console.error(`[FIX:sec-delivery-inspect] ${event} ${JSON.stringify(fields)}`);
+}
+
+async function persistTrustDenial(s, r, error, { inspect = false } = {}) {
+  if (!isWorkspaceTrustError(error) || r.phase === 'verified' || inspect) return false;
+  r.phase = 'blocked';
+  r.workspace_trust_error = error.code;
+  r.workspace_trust_status = error.workspace_trust?.status ?? 'blocked';
+  if (error.workspace_trust?.digest !== undefined || !Object.hasOwn(r, 'workspace_trust_digest')) {
+    r.workspace_trust_digest = error.workspace_trust?.digest ?? null;
+  }
+  r.recovery = null;
+  await s.saveRequest(r);
+  return true;
+}
+
 export async function reserveDeliverySlot(input, options = {}) {
   fields(input, ['change_id', 'run_id', 'target'], ['task_id', 'request_uuid']);
   const uuid = requestUuid(input.request_uuid ?? randomUUID()), s = await deliveryStore(options), p = deliveryPaths(input.change_id, uuid);
@@ -89,6 +110,7 @@ function localView(r, admission, extra = {}) {
 async function assertIdentity(s, r, input, a) {
   requireValue(input.run_id === r.slot.run_id && (input.task_id === undefined || input.task_id === r.slot.task_id)
     && (input.target === undefined || same(input.target, r.target)), 'delivery-identity-conflict', true);
+  requireValue(!trustBlockedBeforePrepare(r), r.workspace_trust_error, true);
   if (r.phase !== 'reserved') {
     const expected = bindingFor(a, r.target);
     // The original admission version is frozen; subsequent execution authority is owned elsewhere.
@@ -107,14 +129,20 @@ export async function prepareDelivery(input, options = {}) {
   return lock(s, input.change_id, async () => {
     const r = await s.loadRequest(input.change_id, input.request_uuid);
     const expectedTrustDigest = r.workspace_trust_digest ?? r.binding?.workspace_trust_digest;
-    const a = await deliveryAdmission(s, r.slot, {
-      workspaceTrust: trustSpec,
-      workspaceTrustContext: {
-        boundary: 'delivery',
-        checkpoint: 'delivery_prepare',
-        ...(expectedTrustDigest ? { expectedConfigSetDigest: expectedTrustDigest } : {})
-      }
-    });
+    let a;
+    try {
+      a = await deliveryAdmission(s, r.slot, {
+        workspaceTrust: trustSpec,
+        workspaceTrustContext: {
+          boundary: 'delivery',
+          checkpoint: 'delivery_prepare',
+          ...(expectedTrustDigest ? { expectedConfigSetDigest: expectedTrustDigest } : {})
+        }
+      });
+    } catch (error) {
+      if (await persistTrustDenial(s, r, error)) throw error;
+      throw error;
+    }
     try {
       await assertIdentity(s, r, input, a);
       requireValue(r.verdict === null || input.gate === r.verdict.gate, 'delivery-identity-conflict', true);
@@ -186,17 +214,29 @@ async function resolveRequest(input, options, mode) {
   return lock(s, input.change_id, async () => {
     const r = await s.loadRequest(input.change_id, input.request_uuid);
     const expectedTrustDigest = r.workspace_trust_digest ?? r.binding?.workspace_trust_digest;
-    const a = await deliveryAdmission(s, r.slot, {
-      historical: true,
-      resultRequired: r.phase !== 'reserved',
-      mutating: !inspect,
-      workspaceTrust: trustSpec,
-      workspaceTrustContext: {
+    let a;
+    try {
+      a = await deliveryAdmission(s, r.slot, {
+        historical: true,
+        resultRequired: r.phase !== 'reserved',
+        mutating: !inspect,
+        workspaceTrust: trustSpec,
+        workspaceTrustContext: {
+          boundary: 'delivery',
+          checkpoint: 'pre_dispatch',
+          ...(expectedTrustDigest ? { expectedConfigSetDigest: expectedTrustDigest } : {})
+        }
+      });
+    } catch (error) {
+      const persisted = await persistTrustDenial(s, r, error, { inspect });
+      debugDeliveryFix('workspace-trust-denial', {
         boundary: 'delivery',
-        checkpoint: 'pre_dispatch',
-        ...(expectedTrustDigest ? { expectedConfigSetDigest: expectedTrustDigest } : {})
-      }
-    });
+        inspect,
+        persisted,
+        code: isWorkspaceTrustError(error) ? error.code : 'non-trust-error'
+      });
+      throw error;
+    }
     if (a.historical && !inspect) return localView(r, a, { ok: false, code: 'delivery-historical-only', query_state: 'unknown', state: 'blocked' });
     const writable = !inspect && !a.historical;
     const start = Date.parse(s.now());
@@ -221,7 +261,7 @@ async function resolveRequest(input, options, mode) {
     try { await assertIdentity(s, r, input, a); }
     catch (e) { if (e.code === 'delivery-identity-conflict') return uncertain(e.code, 'resolve-identity-conflict', { conflict: true }); throw e; }
     if (r.phase === 'reserved') return localView(r, a, { ok: false, code: 'delivery-not-prepared' });
-    if (r.phase === 'blocked') return localView(r, a, { ok: false, code: 'delivery-identity-conflict', query_state: 'unknown' });
+    if (r.phase === 'blocked') return localView(r, a, { ok: false, code: r.workspace_trust_error ?? 'delivery-identity-conflict', query_state: 'unknown' });
     let trustResult = a.workspace_trust_digest
       ? { workspace_trust_digest: a.workspace_trust_digest, workspace_trust_status: a.workspace_trust_status }
       : null;
@@ -292,12 +332,17 @@ async function resolveRequest(input, options, mode) {
       const transfer = deliveryTransportInput(request, caps);
       if (!transfer) return uncertain('delivery-transport-capability-required', 'provide-capabilities');
       if (trustSpec) {
-        trustResult = await admitDeliveryTrust(s, trustSpec, {
-          boundary: 'delivery',
-          checkpoint: 'pre_dispatch',
-          changeId: input.change_id,
-          ...(resolvedExpectedTrust ? { expectedConfigSetDigest: resolvedExpectedTrust } : {})
-        });
+        try {
+          trustResult = await admitDeliveryTrust(s, trustSpec, {
+            boundary: 'delivery',
+            checkpoint: 'pre_dispatch',
+            changeId: input.change_id,
+            ...(resolvedExpectedTrust ? { expectedConfigSetDigest: resolvedExpectedTrust } : {})
+          });
+        } catch (error) {
+          if (await persistTrustDenial(s, r, error)) throw error;
+          throw error;
+        }
       }
       // Journaled intent is durable before create. A crash here requires read-by-UUID.
       await s.hit('before-send-intent'); r.phase = 'in_flight'; await s.saveRequest(r); await s.hit('after-send-intent');

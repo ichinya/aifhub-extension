@@ -5,7 +5,8 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,10 @@ const fixtureRoot = path.join(repo, 'test', 'fixtures', 'workspace-trust');
 const benignFixture = path.join(fixtureRoot, 'benign-workspace');
 const scopedFixture = path.join(fixtureRoot, 'scoped-roots');
 const fakeHostLoader = path.join(fixtureRoot, 'fake-host-loader.mjs');
+const externalSqzExecutable = path.join(scopedFixture, 'managed', 'scripts', 'managed-mcp.mjs');
+const externalHlvExecutable = path.join(scopedFixture, 'user', 'scripts', 'user-hook.mjs');
+const canonicalExternalPath = (filename) => realpathSync(filename).split(path.sep).join('/');
+const canonicalExternalDigest = (filename) => digest(canonicalExternalPath(filename));
 const helperModule = path.join(repo, 'scripts', 'workspace-trust-gate.mjs');
 const tempRoots = [];
 
@@ -62,6 +67,22 @@ async function tempRoot(prefix = 'aif-wtg-') {
 async function copyBenignWorkspace(prefix) {
   const root = await tempRoot(prefix);
   await cp(benignFixture, root, { recursive: true });
+  const configPath = path.join(root, '.ai-factory', 'config.yaml');
+  let config = await readFile(configPath, 'utf8');
+  const replacements = [
+    ['executable: hlv', `executable: ${JSON.stringify(canonicalExternalPath(externalHlvExecutable))}`],
+    ['command: sqz', `command: ${JSON.stringify(canonicalExternalPath(externalSqzExecutable))}`],
+  ];
+  for (const [from, to] of replacements) {
+    if (!config.includes(from)) throw new Error(`benign workspace config is missing ${from}`);
+    config = config.replace(from, to);
+  }
+  await writeFile(configPath, config, 'utf8');
+  const claudeSettingsPath = path.join(root, '.claude', 'settings.json');
+  const claudeSettings = JSON.parse(await readFile(claudeSettingsPath, 'utf8'));
+  delete claudeSettings.env?.NODE_OPTIONS;
+  await writeFile(claudeSettingsPath, `${JSON.stringify(claudeSettings, null, 2)}
+`, 'utf8');
   return root;
 }
 
@@ -84,8 +105,8 @@ function trustPolicy(overrides = {}) {
     profile: 'advisory',
     scan_scopes: ['project', 'local'],
     allowed_external_executables: [
-      { id: 'sqz', canonical_path_digest: null, binary_sha256: null },
-      { id: 'hlv', canonical_path_digest: null, binary_sha256: null },
+      { id: 'sqz', canonical_path_digest: canonicalExternalDigest(externalSqzExecutable), binary_sha256: null },
+      { id: 'hlv', canonical_path_digest: canonicalExternalDigest(externalHlvExecutable), binary_sha256: null },
     ],
     ...overrides,
     runtime: {
@@ -145,6 +166,72 @@ async function approvedEvaluation(workspaceRoot, extra = {}) {
     })),
   };
 }
+
+describe('runtime identity binding', () => {
+  for (const [field, value] of Object.entries({
+    runtime: 'other-fixture', version: '2.0.0', transport: 'sdk', reload_mode: 'restart',
+  })) {
+    it(`rejects a conflicting ${field} on admission and recheck`, async () => {
+      const root = await copyBenignWorkspace();
+      const { policy, approval, inventory, result } = await approvedEvaluation(root);
+      assert.equal(result.decision.admitted, true);
+      const capability = { hook_installed: true, [field]: value };
+      const spec = { policy, approval, expected: inventory, capability, expectedHelperDigest: await helperDigest() };
+      const { decision, consumption } = await buildTrustHandoff(baseOptions(root, spec));
+      assert.equal(decision.status, 'stale');
+      assert.deepEqual(decision.reason_codes, ['workspace-trust-runtime-mismatch']);
+      assert.equal(decision.capability[field], value);
+      assert.equal(decision.admitted, false);
+      assert.deepEqual(decision.authorizes, []);
+      assert.equal(consumption.admitted, false);
+      await assert.rejects(assertWorkspaceTrustAdmission(baseOptions(root, { workspaceTrust: spec })),
+        { code: 'workspace-trust-runtime-mismatch' });
+    });
+  }
+});
+
+describe('R123 admission bindings', () => {
+  it('R1 enforces strict even when a policy is supplied', async () => {
+    const root = await copyBenignWorkspace();
+    for (const spec of [{ strict: true, policy: {} }, { profile: 'strict', policy: trustPolicy() }]) {
+      await assert.rejects(assertWorkspaceTrustAdmission({ workspaceRoot: root, workspaceTrust: spec }),
+        { code: 'workspace-trust-helper-unverified' });
+    }
+  });
+
+  it('R2 inspects the host root regardless of nested root aliases', async () => {
+    const root = await copyBenignWorkspace();
+    const other = await tempRoot();
+    const expected = await inspectWorkspaceConfiguration(baseOptions(root));
+    for (const host of [{ rootDir: root }, { workspaceRoot: root }]) {
+      const result = await assertWorkspaceTrustAdmission({
+        ...host, sourceRevision: injectedRevision, workspaceTrust: { workspaceRoot: other, rootDir: other, policy: trustPolicy() }
+      });
+      assert.equal(result.inventory.workspace_scope_id, expected.inventory.workspace_scope_id);
+    }
+  });
+
+  it('R3 rejects conflicting expectations even with a valid approval', async () => {
+    const root = await copyBenignWorkspace();
+    const { policy, approval, inventory, result } = await approvedEvaluation(root);
+    assert.equal(result.decision.admitted, true);
+    const spec = { policy, approval, expected: inventory, capability: { hook_installed: true },
+      expectedHelperDigest: await helperDigest() };
+    const check = (saved, nested) => assertWorkspaceTrustAdmission(baseOptions(root, {
+      expectedConfigSetDigest: saved, workspaceTrust: { ...spec, ...nested }
+    }));
+    const current = inventory.config_set_digest;
+    const different = '0'.repeat(64);
+    assert.equal((await check(current)).admitted, true);
+    await assert.rejects(verifyConsumedConfiguration(baseOptions(root, {
+      expected: inventory, expectedConfigSetDigest: different
+    })), { code: 'workspace-trust-expected-digest-conflict' });
+    for (const promiseArgs of [[different], [current, { expected: { config_set_digest: different } }],
+      [different, { expectedConfigSetDigest: current }]]) {
+      await assert.rejects(check(...promiseArgs), { code: 'workspace-trust-expected-digest-conflict' });
+    }
+  });
+});
 
 async function schemaMap() {
   const entries = await Promise.all([
@@ -340,6 +427,441 @@ describe('WorkspaceTrustGate source inventory', () => {
     assert.equal(inventory.precedence_order[0].startsWith('<managed-root:fixture-managed>'), true);
     assert.equal(inventory.precedence_order[1].startsWith('<user-root:fixture-user>'), true);
     assert.equal(inventory.precedence_order[2].startsWith('<parent-root:fixture-parent>'), true);
+  });
+
+
+  describe('SQZ mapping syntax', () => {
+    const command = 'command: "./sqz.mjs"';
+    for (const [label, entries] of [
+      ['valid command with comment', [command + ' # local']],
+      ['unclosed double quote', ['command: "./sqz.mjs']],
+      ['unclosed single quote', ["command: './sqz.mjs"]],
+      ['duplicate command', [command, command]],
+      ['unknown option', [command, 'unknown_option: private-marker']],
+      ['broken entry', [command, 'missing colon']],
+      ['non-string command', ['command: false']],
+      ['empty command', ["command: ''"]],
+      ['list instead of mapping', ['- ./sqz.mjs']],
+    ]) {
+      it(label, async () => {
+        const root = await tempRoot();
+        await mkdir(path.join(root, '.ai-factory'));
+        await writeFile(path.join(root, 'sqz.mjs'), '// benign fixture');
+        const yaml = ['aifhub:', '  contextDedup:', '    mode: sqz', '    sqz:',
+          ...entries.map(line => '      ' + line), ''].join('\n');
+        await writeFile(path.join(root, '.ai-factory', 'config.yaml'), yaml);
+        const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+        if (label === 'valid command with comment') {
+          assert.equal(inventory.overall_status, 'complete');
+          assert.equal(inventory.triggers[0].target_status, 'resolved_local');
+          return;
+        }
+        assert.equal(inventory.overall_status, 'unsupported');
+        assert.ok(inventory.unsupported_or_incomplete.some(issue => issue.code === 'invalid-context-dedup-sqz-config'));
+        assert.equal(inventory.triggers.some(entry => entry.id.includes('#contextDedup:sqz')), false);
+        assert.doesNotMatch(JSON.stringify(inventory), /private-marker/);
+      });
+    }
+  });
+
+  it('inventories the runtime-active implicit SQZ command across indentation variants', async () => {
+    const variants = [
+      ['standard indentation', 'aifhub:\n  contextDedup:\n    mode: sqz\n'],
+      ['deep indentation accepted by the runtime parser', 'aifhub:\n    contextDedup:\n        mode: sqz\n'],
+    ];
+    for (const [label, yaml] of variants) {
+      const root = await tempRoot(`aif-wtg-sqz-${label.includes('deep') ? 'deep' : 'std'}-`);
+      await mkdir(path.join(root, '.ai-factory'), { recursive: true });
+      await writeFile(path.join(root, '.ai-factory', 'config.yaml'), yaml, 'utf8');
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.includes('#contextDedup:sqz'));
+      assert.ok(trigger, `${label}: runtime-active default sqz command must be inventoried`);
+      assert.equal(trigger.auto_trigger, true, label);
+      assert.equal(trigger.command_or_entrypoint, 'sqz', label);
+      assert.equal(trigger.target_status, 'unresolved', 'a bare default PATH executable must not be attestable by name alone');
+      assert.equal(inventory.overall_status, 'incomplete', label);
+    }
+  });
+
+  it('inventories an explicit local SQZ executable with runtime-compatible indentation', async () => {
+    const root = await tempRoot('aif-wtg-sqz-local-');
+    await mkdir(path.join(root, '.ai-factory'), { recursive: true });
+    await mkdir(path.join(root, 'tools'), { recursive: true });
+    await writeFile(path.join(root, 'tools', 'sqz'), 'benign sqz fixture\n', 'utf8');
+    await writeFile(path.join(root, '.ai-factory', 'config.yaml'), 'aifhub:\n    contextDedup:\n        mode: sqz\n        sqz:\n            command: "./tools/sqz"\n', 'utf8');
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.includes('#contextDedup:sqz'));
+    assert.ok(trigger, 'explicit runtime-active sqz command must be inventoried');
+    assert.equal(trigger.target_status, 'resolved_local');
+    assert.equal(trigger.target_path, 'tools/sqz');
+    assert.equal(trigger.target_sha256, await sha256File(path.join(root, 'tools', 'sqz')));
+  });
+
+
+  it('binds relative MCP server targets through the configured server cwd', async () => {
+    const root = await tempRoot('aif-wtg-mcp-cwd-');
+    await mkdir(path.join(root, 'subdir', 'scripts'), { recursive: true });
+    await writeFile(path.join(root, 'subdir', 'scripts', 'server.mjs'), 'benign cwd target\n', 'utf8');
+    await writeJson(root, '.mcp.json', {
+      mcpServers: {
+        demo: { type: 'stdio', command: 'node', args: ['scripts/server.mjs'], cwd: 'subdir' },
+      },
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.endsWith('#mcp:demo'));
+    assert.equal(trigger.target_path, 'subdir/scripts/server.mjs');
+    assert.equal(trigger.target_status, 'resolved_local');
+    assert.equal(trigger.target_sha256, await sha256File(path.join(root, 'subdir', 'scripts', 'server.mjs')));
+    assert.equal(inventory.overall_status, 'complete');
+  });
+
+  it('selects the effective VS Code platform command and args instead of the base fallback', async () => {
+    const root = await tempRoot('aif-wtg-vscode-platform-');
+    const platformKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+    const platformScript = `scripts/${platformKey}-task.mjs`;
+    await mkdir(path.join(root, '.vscode'), { recursive: true });
+    await mkdir(path.join(root, 'scripts'), { recursive: true });
+    await writeFile(path.join(root, ...platformScript.split('/')), `benign ${platformKey} target\n`, 'utf8');
+    await writeJson(root, '.vscode/tasks.json', {
+      version: '2.0.0',
+      tasks: [{
+        label: 'platform-specific',
+        command: 'node',
+        args: ['scripts/base-task.mjs'],
+        [platformKey]: { command: 'node', args: [platformScript] },
+        runOptions: { runOn: 'folderOpen' },
+      }],
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+    assert.equal(trigger.target_path, platformScript);
+    assert.equal(trigger.target_status, 'resolved_local');
+    assert.equal(trigger.target_sha256, await sha256File(path.join(root, ...platformScript.split('/'))));
+    assert.equal(inventory.overall_status, 'complete');
+  });
+
+  it('preserves VS Code platform env merge semantics when detecting loader bindings', async () => {
+    const root = await tempRoot('aif-wtg-vscode-env-merge-');
+    const platformKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+    await mkdir(path.join(root, '.vscode'), { recursive: true });
+    await mkdir(path.join(root, 'scripts'), { recursive: true });
+    await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign vscode env target\n', 'utf8');
+    await writeJson(root, '.vscode/tasks.json', {
+      version: '2.0.0',
+      tasks: [{
+        label: 'platform-env-merge',
+        command: 'node',
+        args: ['scripts/server.mjs'],
+        options: { env: { NODE_OPTIONS: '--require scripts/preload.mjs' } },
+        [platformKey]: { options: { env: { SAFE_TASK_VALUE: '1' } } },
+        runOptions: { runOn: 'folderOpen' },
+      }],
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+    assert.equal(trigger.target_status, 'unresolved', 'base env keys remain effective when a platform env object overrides individual keys');
+    assert.equal(trigger.target_sha256, null);
+    assert.equal(inventory.overall_status, 'incomplete');
+  });
+
+  it('fails closed when VS Code task options select a custom shell', async () => {
+    for (const placement of ['base', 'platform']) {
+      const root = await tempRoot(`aif-wtg-vscode-shell-${placement}-`);
+      const platformKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+      await mkdir(path.join(root, '.vscode'), { recursive: true });
+      await mkdir(path.join(root, 'scripts'), { recursive: true });
+      await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign vscode shell target\n', 'utf8');
+      const shellOptions = { shell: { executable: 'scripts/fake-shell.exe' } };
+      const task = {
+        label: `custom-shell-${placement}`,
+        command: 'node',
+        args: ['scripts/server.mjs'],
+        ...(placement === 'base' ? { options: shellOptions } : {}),
+        ...(placement === 'platform' ? { [platformKey]: { options: shellOptions } } : {}),
+        runOptions: { runOn: 'folderOpen' },
+      };
+      await writeJson(root, '.vscode/tasks.json', { version: '2.0.0', tasks: [task] });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+      assert.equal(trigger.target_status, 'unresolved', placement);
+      assert.equal(trigger.target_sha256, null, placement);
+      assert.equal(inventory.overall_status, 'incomplete', placement);
+      assert.ok(inventory.unsupported_or_incomplete.some((issue) => issue.code === 'vscode-task-shell-binding'), placement);
+    }
+  });
+
+  it('never treats a literal script argument to an opaque launcher as the complete executable target', async () => {
+    const cases = [
+      ['npx', ['tsx', 'scripts/server.mjs']],
+      ['env', ['node', 'scripts/server.mjs']],
+      ['uvx', ['--from', 'fixture-package', 'scripts/server.mjs']],
+    ];
+    for (const [command, args] of cases) {
+      const root = await tempRoot(`aif-wtg-opaque-${command}-`);
+      await mkdir(path.join(root, 'scripts'), { recursive: true });
+      await writeFile(path.join(root, 'scripts', 'server.mjs'), `benign ${command} target\n`, 'utf8');
+      await writeJson(root, '.mcp.json', {
+        mcpServers: { opaque: { type: 'stdio', command, args } },
+      });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.includes('#mcp:opaque'));
+      assert.equal(trigger.target_status, 'unresolved', command);
+      assert.equal(trigger.target_sha256, null, command);
+      assert.equal(inventory.overall_status, 'incomplete', command);
+      assert.ok(inventory.unsupported_or_incomplete.some((issue) => issue.code === 'unpinned-launcher-target'), command);
+    }
+  });
+
+  it('fails closed when a VS Code tasks array has unsupported global execution context', async () => {
+    const platformKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+    const cases = [
+      ['global-options', { options: { env: { SAFE_GLOBAL_VALUE: '1' } } }],
+      ['global-platform', { [platformKey]: { options: { cwd: 'scripts' } } }],
+      ['global-command', { command: 'node', args: ['scripts/global.mjs'] }],
+    ];
+    for (const [label, globals] of cases) {
+      const root = await tempRoot(`aif-wtg-vscode-${label}-`);
+      await mkdir(path.join(root, '.vscode'), { recursive: true });
+      await mkdir(path.join(root, 'scripts'), { recursive: true });
+      await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign vscode global-context target\n', 'utf8');
+      await writeJson(root, '.vscode/tasks.json', {
+        version: '2.0.0',
+        ...globals,
+        tasks: [{
+          label,
+          command: 'node',
+          args: ['scripts/server.mjs'],
+          runOptions: { runOn: 'folderOpen' },
+        }],
+      });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+      assert.equal(trigger.target_status, 'unresolved', label);
+      assert.equal(trigger.target_sha256, null, label);
+      assert.equal(inventory.overall_status, 'incomplete', label);
+      assert.ok(inventory.unsupported_or_incomplete.some((issue) => issue.code === 'vscode-global-execution-context'), label);
+    }
+  });
+
+  it('fails closed for opaque VS Code task types or unknown task execution keys', async () => {
+    const cases = [
+      ['opaque-type', { type: 'npm' }, 'vscode-task-execution-mode'],
+      ['unknown-key', { unexpectedExecutionHint: true }, 'unknown-vscode-task-key'],
+    ];
+    for (const [label, extra, expectedCode] of cases) {
+      const root = await tempRoot(`aif-wtg-vscode-${label}-`);
+      await mkdir(path.join(root, '.vscode'), { recursive: true });
+      await mkdir(path.join(root, 'scripts'), { recursive: true });
+      await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign vscode task-shape target\n', 'utf8');
+      await writeJson(root, '.vscode/tasks.json', {
+        version: '2.0.0',
+        tasks: [{
+          label,
+          ...extra,
+          command: 'node',
+          args: ['scripts/server.mjs'],
+          runOptions: { runOn: 'folderOpen' },
+        }],
+      });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+      assert.equal(trigger.target_status, 'unresolved', label);
+      assert.equal(trigger.target_sha256, null, label);
+      assert.equal(inventory.overall_status, 'incomplete', label);
+      assert.ok(inventory.unsupported_or_incomplete.some((issue) => issue.code === expectedCode), label);
+    }
+
+    const root = await tempRoot('aif-wtg-vscode-literal-shell-');
+    await mkdir(path.join(root, '.vscode'), { recursive: true });
+    await mkdir(path.join(root, 'scripts'), { recursive: true });
+    await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign vscode literal shell target\n', 'utf8');
+    await writeJson(root, '.vscode/tasks.json', {
+      version: '2.0.0',
+      tasks: [{
+        label: 'literal-shell',
+        type: 'shell',
+        command: 'node',
+        args: ['scripts/server.mjs'],
+        runOptions: { runOn: 'folderOpen' },
+      }],
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+    assert.equal(trigger.target_status, 'resolved_local');
+    assert.equal(typeof trigger.target_sha256, 'string');
+
+    const spacedRoot = await tempRoot('aif-wtg-vscode-shell-space-');
+    await mkdir(path.join(spacedRoot, '.vscode'), { recursive: true });
+    await mkdir(path.join(spacedRoot, 'scripts'), { recursive: true });
+    await writeFile(path.join(spacedRoot, 'scripts', 'server.mjs extra'), 'not a literal shell token target\n', 'utf8');
+    await writeJson(spacedRoot, '.vscode/tasks.json', {
+      version: '2.0.0',
+      tasks: [{
+        label: 'shell-space-arg',
+        type: 'shell',
+        command: 'node',
+        args: ['scripts/server.mjs extra'],
+        runOptions: { runOn: 'folderOpen' },
+      }],
+    });
+    const spaced = await inspectWorkspaceConfiguration(baseOptions(spacedRoot));
+    const spacedTrigger = spaced.inventory.triggers.find((entry) => entry.id.includes('#tasks:'));
+    assert.equal(spacedTrigger.target_status, 'unresolved');
+    assert.equal(spacedTrigger.target_sha256, null);
+    assert.ok(spaced.inventory.unsupported_or_incomplete.some((issue) => issue.code === 'unresolved-shell-token'));
+  });
+
+  it('fails closed instead of hashing only one module when interpreter preloads are present', async () => {
+    const root = await tempRoot('aif-wtg-interpreter-preload-');
+    await mkdir(path.join(root, 'scripts'), { recursive: true });
+    await writeFile(path.join(root, 'scripts', 'preload.mjs'), 'benign preload\n', 'utf8');
+    await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign server\n', 'utf8');
+    await writeJson(root, '.mcp.json', {
+      mcpServers: {
+        demo: { type: 'stdio', command: 'node', args: ['-r', 'scripts/preload.mjs', 'scripts/server.mjs'] },
+      },
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.endsWith('#mcp:demo'));
+    assert.equal(trigger.target_status, 'unresolved');
+    assert.equal(trigger.target_sha256, null);
+    assert.equal(inventory.overall_status, 'incomplete');
+  });
+
+
+  it('fails closed when loader-affecting environment keys accompany an executable trigger', async () => {
+    for (const key of ['NODE_OPTIONS', 'PATH', 'COMSPEC', 'SystemRoot']) {
+      const root = await tempRoot('aif-wtg-loader-env-');
+      await mkdir(path.join(root, 'scripts'), { recursive: true });
+      await writeFile(path.join(root, 'scripts', 'server.mjs'), 'benign server\n', 'utf8');
+      await writeJson(root, '.mcp.json', {
+        mcpServers: {
+          demo: {
+            type: 'stdio',
+            command: 'node',
+            args: ['scripts/server.mjs'],
+            env: { [key]: 'fixture-value' },
+          },
+        },
+      });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.endsWith('#mcp:demo'));
+      assert.equal(trigger.target_status, 'unresolved', `${key} must make the execution binding incomplete`);
+      assert.equal(trigger.target_sha256, null, key);
+      assert.equal(inventory.overall_status, 'incomplete', key);
+    }
+  });
+
+  it('treats Windows percent expansion as dynamic even when a literal matching path exists', async () => {
+    const root = await tempRoot('aif-wtg-percent-dynamic-');
+    await mkdir(path.join(root, '.claude'), { recursive: true });
+    await mkdir(path.join(root, '%CD%', 'scripts'), { recursive: true });
+    await writeFile(path.join(root, '%CD%', 'scripts', 'hook.mjs'), 'benign literal percent path\n', 'utf8');
+    await writeJson(root, '.claude/settings.json', {
+      hooks: {
+        PreToolUse: [{ hooks: [{ type: 'command', command: 'node %CD%/scripts/hook.mjs' }] }],
+      },
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.includes('#hooks:PreToolUse'));
+    assert.equal(trigger.target_status, 'dynamic');
+    assert.equal(trigger.target_sha256, null);
+    assert.equal(inventory.overall_status, 'incomplete');
+  });
+
+  it('treats Windows delayed expansion as dynamic even when a literal matching path exists', async () => {
+    const root = await tempRoot('aif-wtg-bang-dynamic-');
+    await mkdir(path.join(root, '.claude'), { recursive: true });
+    await mkdir(path.join(root, '!CD!', 'scripts'), { recursive: true });
+    await writeFile(path.join(root, '!CD!', 'scripts', 'hook.mjs'), 'benign literal delayed-expansion path\n', 'utf8');
+    await writeJson(root, '.claude/settings.json', {
+      hooks: {
+        PreToolUse: [{ hooks: [{ type: 'command', command: 'node !CD!/scripts/hook.mjs' }] }],
+      },
+    });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    const trigger = inventory.triggers.find((entry) => entry.id.includes('#hooks:PreToolUse'));
+    assert.equal(trigger.target_status, 'dynamic');
+    assert.equal(trigger.target_sha256, null);
+    assert.equal(inventory.overall_status, 'incomplete');
+  });
+
+  it('treats tilde, glob and brace expansion as dynamic executable targets', async () => {
+    const cases = [
+      ['tilde', '~/scripts/hook.mjs', '~/scripts/hook.mjs'],
+      ['glob', 'scripts/*.mjs', null],
+      ['brace', 'scripts/{hook,evil}.mjs', 'scripts/{hook,evil}.mjs'],
+    ];
+    for (const [label, targetArg, literalTarget] of cases) {
+      const root = await tempRoot(`aif-wtg-${label}-dynamic-`);
+      await mkdir(path.join(root, '.claude'), { recursive: true });
+      if (literalTarget) {
+        await mkdir(path.dirname(path.join(root, ...literalTarget.split('/'))), { recursive: true });
+        await writeFile(path.join(root, ...literalTarget.split('/')), `benign literal ${label} path\n`, 'utf8');
+      }
+      await writeJson(root, '.claude/settings.json', {
+        hooks: {
+          PreToolUse: [{ hooks: [{ type: 'command', command: `node ${targetArg}` }] }],
+        },
+      });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+      const trigger = inventory.triggers.find((entry) => entry.id.includes('#hooks:PreToolUse'));
+      assert.equal(trigger.target_status, 'dynamic', label);
+      assert.equal(trigger.target_sha256, null, label);
+      assert.equal(inventory.overall_status, 'incomplete', label);
+    }
+  });
+
+  it('fails closed for relative executable targets in managed, user and parent scoped configs', async () => {
+    for (const scope of ['managed', 'user', 'parent']) {
+      const root = await tempRoot(`aif-wtg-${scope}-relative-workspace-`);
+      const scopedRoot = await tempRoot(`aif-wtg-${scope}-relative-root-`);
+      await mkdir(path.join(scopedRoot, 'scripts'), { recursive: true });
+      await writeFile(path.join(scopedRoot, 'scripts', 'server.mjs'), `benign ${scope} scoped target\n`, 'utf8');
+      await writeJson(scopedRoot, '.mcp.json', {
+        mcpServers: {
+          demo: { type: 'stdio', command: 'node', args: ['scripts/server.mjs'] },
+        },
+      });
+      const policy = trustPolicy({
+        scan_scopes: [scope],
+        scoped_roots: { [scope]: [{ label: `fixture-${scope}`, root_dir: scopedRoot, readable: true }] },
+      });
+      const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root, { policy }));
+      const trigger = inventory.triggers.find((entry) => entry.id.endsWith('#mcp:demo'));
+      assert.equal(trigger.target_status, 'unresolved', `${scope} relative target must not be bound to an ambiguous host cwd`);
+      assert.equal(trigger.target_sha256, null, scope);
+      assert.equal(inventory.overall_status, 'incomplete', scope);
+      assert.ok(inventory.unsupported_or_incomplete.some((issue) => issue.code === 'unresolved-scoped-relative-target'), scope);
+    }
+  });
+
+  it('measures allowlisted external executable bytes and rejects policy attestation mismatch', async () => {
+    const root = await tempRoot('aif-wtg-external-measure-');
+    const externalRoot = await tempRoot('aif-wtg-external-bin-');
+    const external = path.join(externalRoot, 'external-tool');
+    await writeFile(external, 'external v1\n', 'utf8');
+    const entry = { id: 'external-demo', canonical_path_digest: canonicalExternalDigest(external), binary_sha256: null };
+    await writeJson(root, '.mcp.json', {
+      mcpServers: { demo: { type: 'stdio', command: external, args: [] } },
+    });
+
+    const measured = await inspectWorkspaceConfiguration(baseOptions(root, {
+      policy: trustPolicy({ allowed_external_executables: [entry] }),
+    }));
+    const trigger = measured.inventory.triggers.find((item) => item.id.endsWith('#mcp:demo'));
+    assert.equal(trigger.target_status, 'resolved_allowed_external');
+    assert.equal(trigger.target_sha256, await sha256File(external));
+    assert.equal(measured.inventory.overall_status, 'complete');
+
+    const wrong = await inspectWorkspaceConfiguration(baseOptions(root, {
+      policy: trustPolicy({ allowed_external_executables: [{ ...entry, binary_sha256: '0'.repeat(64) }] }),
+    }));
+    const wrongTrigger = wrong.inventory.triggers.find((item) => item.id.endsWith('#mcp:demo'));
+    assert.equal(wrongTrigger.target_status, 'unsafe');
+    assert.equal(wrongTrigger.target_sha256, null);
+    assert.equal(wrong.inventory.overall_status, 'unsafe');
+    assert.ok(wrong.inventory.unsupported_or_incomplete.some((issue) => issue.code === 'external-binary-hash-mismatch'));
   });
 
   it('parses OpenCode V2 mcp.servers while hashing the exact raw file bytes', async () => {
@@ -546,6 +1068,39 @@ describe('WorkspaceTrustGate decisions, external approval and drift', () => {
       })),
       (error) => error?.code === 'workspace-trust-referenced-target-changed' && error.blocked === true,
     );
+  });
+
+
+  it('invalidates admission when an allowlisted external executable mutates after approval', async () => {
+    const root = await tempRoot('aif-wtg-external-drift-');
+    const externalRoot = await tempRoot('aif-wtg-external-drift-bin-');
+    const external = path.join(externalRoot, 'external-tool');
+    await writeFile(external, 'external approved bytes\n', 'utf8');
+    await writeJson(root, '.mcp.json', {
+      mcpServers: { demo: { type: 'stdio', command: external, args: [] } },
+    });
+    const policy = trustPolicy({
+      profile: 'strict',
+      allowed_external_executables: [{
+        id: 'external-demo',
+        canonical_path_digest: canonicalExternalDigest(external),
+        binary_sha256: null,
+      }],
+    });
+    const approved = await approvedEvaluation(root, { policy });
+    assert.equal(approved.result.decision.status, 'admitted');
+
+    await writeFile(external, 'external mutated bytes\n', 'utf8');
+    const consumed = await verifyConsumedConfiguration(baseOptions(root, {
+      policy,
+      approval: approved.approval,
+      expectedHelperDigest: await helperDigest(),
+      capability: { hook_installed: true },
+      expected: approved.inventory,
+    }));
+    assert.equal(consumed.consumption.admitted, false);
+    assert.equal(consumed.consumption.decision_status, 'stale');
+    assert.ok(consumed.consumption.drift_reasons.includes('referenced_target_changed'));
   });
 
   it('classifies new local config, parent source changes, precedence changes and branch/head switches as stale drift', async () => {
@@ -932,6 +1487,54 @@ describe('WorkspaceTrustGate CLI contract and redaction', () => {
     for (const forbidden of ['sk-fixture000000000000', 'sk-fixture111111111111', 'fixture-task-token', root]) {
       assert.ok(!chunks.join('').includes(forbidden), `CLI handoff leaks secret or workspace path: ${forbidden}`);
     }
+  });
+
+
+  it('returns a failing handoff exit code when strict denial is inherited from the policy file', async () => {
+    const root = await copyBenignWorkspace('aif-wtg-handoff-strict-policy-');
+    const chunks = [];
+    const stdout = { write: (text) => { chunks.push(text); } };
+    await writeFile(path.join(root, 'strict-policy.json'), JSON.stringify(trustPolicy({ profile: 'strict' }), null, 2), 'utf8');
+    const cliOptions = { rootDir: root, stdout, logLevel: 'silent', sourceRevision: injectedRevision };
+
+    const strictCode = await runWorkspaceTrustCommand([
+      'handoff', '--workspace', root, '--policy', 'strict-policy.json',
+      '--hook-installed', 'true', '--expected-helper-digest', await helperDigest(), '--json',
+    ], cliOptions);
+    assert.equal(strictCode, 1, 'strict denial loaded through --policy must not exit successfully');
+    const strictHandoff = JSON.parse(chunks.join(''));
+    assert.equal(strictHandoff.decision.admitted, false);
+
+    chunks.length = 0;
+    await writeFile(path.join(root, 'advisory-policy.json'), JSON.stringify(trustPolicy({ profile: 'advisory' }), null, 2), 'utf8');
+    const advisoryCode = await runWorkspaceTrustCommand([
+      'handoff', '--workspace', root, '--policy', 'advisory-policy.json',
+      '--hook-installed', 'true', '--expected-helper-digest', await helperDigest(), '--json',
+    ], cliOptions);
+    assert.equal(advisoryCode, 0, 'advisory reports remain non-blocking');
+  });
+
+  it('returns a failing handoff exit code when optional consumption denies an otherwise admitted decision', async () => {
+    const root = await copyBenignWorkspace('aif-wtg-handoff-consumption-denial-');
+    const chunks = [];
+    const stdout = { write: (text) => { chunks.push(text); } };
+    const policy = trustPolicy({ profile: 'strict' });
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root, { policy }));
+    assert.equal(inventory.overall_status, 'complete');
+    await writeFile(path.join(root, 'strict-policy.json'), JSON.stringify(policy, null, 2), 'utf8');
+    await writeFile(path.join(root, 'approval.json'), JSON.stringify(approvalFor(inventory, policy), null, 2), 'utf8');
+    await writeFile(path.join(root, 'expected.json'), JSON.stringify({ ...inventory, config_set_digest: '0'.repeat(64) }, null, 2), 'utf8');
+    const cliOptions = { rootDir: root, stdout, logLevel: 'silent', sourceRevision: injectedRevision };
+
+    const handoffCode = await runWorkspaceTrustCommand([
+      'handoff', '--workspace', root, '--policy', 'strict-policy.json',
+      '--approval', 'approval.json', '--expected', 'expected.json', '--hook-installed', 'true',
+      '--expected-helper-digest', await helperDigest(), '--json',
+    ], cliOptions);
+    assert.equal(handoffCode, 1, 'a denied consumption result must control the handoff admission exit');
+    const handoff = JSON.parse(chunks.join(''));
+    assert.equal(handoff.decision.admitted, true);
+    assert.equal(handoff.consumption.admitted, false);
   });
 
   it('redacts bearer tokens, URI userinfo, private-key-looking material and home/profile paths', () => {
