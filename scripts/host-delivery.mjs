@@ -33,15 +33,38 @@ function debugDeliveryFix(event, fields) {
   console.error(`[FIX:sec-delivery-inspect] ${event} ${JSON.stringify(fields)}`);
 }
 
+function blockedOnlyByTrust(r) {
+  return r.phase === 'blocked' && r.workspace_trust_error !== undefined
+    && r.recovery?.type !== 'resolve-identity-conflict';
+}
+
+function deliveryTrust(r, spec) {
+  const blocked = blockedOnlyByTrust(r);
+  // A denial before prepare is only an observation, never an approved pin.
+  const digest = r.binding?.workspace_trust_digest ?? (r.identity ? r.workspace_trust_digest : null);
+  return { digest, spec: blocked && spec ? { ...spec, strict: true } : spec };
+}
+
+function restoreTrustPhase(r, admission) {
+  if (!blockedOnlyByTrust(r) || admission.historical
+    || admission.workspace_trust_status !== 'admitted' || !admission.workspace_trust_digest) return false;
+  const previous = r.history.findLast(entry => entry.phase !== 'blocked')?.phase;
+  requireValue(previous && (previous === 'reserved') === (r.identity === null), 'invalid-delivery-state', true);
+  r.phase = previous;
+  r.workspace_trust_digest = admission.workspace_trust_digest;
+  r.workspace_trust_status = 'admitted';
+  delete r.workspace_trust_error;
+  debugDeliveryFix('trust-restored', { phase: previous, attempts: r.attempt_count });
+  return true;
+}
+
 async function persistTrustDenial(s, r, error, { inspect = false } = {}) {
-  if (!isWorkspaceTrustError(error) || r.phase === 'verified' || inspect) return false;
+  if (!isWorkspaceTrustError(error) || r.phase === 'verified' || inspect
+    || (r.phase === 'blocked' && !blockedOnlyByTrust(r))) return false;
   r.phase = 'blocked';
   r.workspace_trust_error = error.code;
   r.workspace_trust_status = error.workspace_trust?.status ?? 'blocked';
-  if (error.workspace_trust?.digest !== undefined || !Object.hasOwn(r, 'workspace_trust_digest')) {
-    r.workspace_trust_digest = error.workspace_trust?.digest ?? null;
-  }
-  r.recovery = null;
+  if (!r.identity) r.workspace_trust_digest = error.workspace_trust?.digest ?? null;
   await s.saveRequest(r);
   return true;
 }
@@ -125,10 +148,9 @@ async function assertIdentity(s, r, input, a) {
 export async function prepareDelivery(input, options = {}) {
   fields(input, [...common, 'gate'], optional);
   const s = await deliveryStore(options);
-  const trustSpec = input.workspace_trust ?? options.workspaceTrust;
   return lock(s, input.change_id, async () => {
     const r = await s.loadRequest(input.change_id, input.request_uuid);
-    const expectedTrustDigest = r.workspace_trust_digest ?? r.binding?.workspace_trust_digest;
+    const { spec: trustSpec, digest: expectedTrustDigest } = deliveryTrust(r, input.workspace_trust ?? options.workspaceTrust);
     let a;
     try {
       a = await deliveryAdmission(s, r.slot, {
@@ -143,6 +165,7 @@ export async function prepareDelivery(input, options = {}) {
       if (await persistTrustDenial(s, r, error)) throw error;
       throw error;
     }
+    const restored = restoreTrustPhase(r, a);
     try {
       await assertIdentity(s, r, input, a);
       requireValue(r.verdict === null || input.gate === r.verdict.gate, 'delivery-identity-conflict', true);
@@ -155,7 +178,10 @@ export async function prepareDelivery(input, options = {}) {
       ? { workspace_trust_digest: a.workspace_trust_digest, workspace_trust_status: a.workspace_trust_status }
       : {};
     if (r.phase !== 'reserved') {
-      requireValue(input.gate === r.verdict.gate, 'delivery-identity-conflict', true); await s.project(r); return localView(r, a, trustView);
+      requireValue(input.gate === r.verdict.gate, 'delivery-identity-conflict', true);
+      if (restored) await s.saveRequest(r);
+      else await s.project(r);
+      return localView(r, a, trustView);
     }
     const bytes = await suppliedBody(s, input); requireValue(bytes, 'delivery-body-required', true);
     const gate = strictQaGate(strictBody(bytes), input.gate);
@@ -210,10 +236,9 @@ async function resolveRequest(input, options, mode) {
   fields(input, common, [...optional, 'recovery_action']);
   if (input.recovery_action !== undefined) validateRecoveryAction(input.recovery_action);
   const s = await deliveryStore(options), inspect = mode === 'inspect';
-  const trustSpec = input.workspace_trust ?? options.workspaceTrust;
   return lock(s, input.change_id, async () => {
     const r = await s.loadRequest(input.change_id, input.request_uuid);
-    const expectedTrustDigest = r.workspace_trust_digest ?? r.binding?.workspace_trust_digest;
+    const { spec: trustSpec, digest: expectedTrustDigest } = deliveryTrust(r, input.workspace_trust ?? options.workspaceTrust);
     let a;
     try {
       a = await deliveryAdmission(s, r.slot, {
@@ -258,14 +283,17 @@ async function resolveRequest(input, options, mode) {
         delivery_verified: false, retry_create_allowed: retry,
         recovery_action: action(r, type), ...(retry ? { resend_preconditions: preconditions(r) } : {}) });
     }
+    if (writable && r.identity) restoreTrustPhase(r, a);
     try { await assertIdentity(s, r, input, a); }
     catch (e) { if (e.code === 'delivery-identity-conflict') return uncertain(e.code, 'resolve-identity-conflict', { conflict: true }); throw e; }
     if (r.phase === 'reserved') return localView(r, a, { ok: false, code: 'delivery-not-prepared' });
-    if (r.phase === 'blocked') return localView(r, a, { ok: false, code: r.workspace_trust_error ?? 'delivery-identity-conflict', query_state: 'unknown' });
+    if (r.phase === 'blocked') return localView(r, a, {
+      ok: false, code: blockedOnlyByTrust(r) ? r.workspace_trust_error : 'delivery-identity-conflict', query_state: 'unknown'
+    });
     let trustResult = a.workspace_trust_digest
       ? { workspace_trust_digest: a.workspace_trust_digest, workspace_trust_status: a.workspace_trust_status }
       : null;
-    const resolvedExpectedTrust = expectedTrustDigest ?? a.run.workspace_trust_digest;
+    const resolvedExpectedTrust = expectedTrustDigest ?? a.run.workspace_trust_digest ?? a.workspace_trust_digest;
     const trustExtra = () => (trustResult
       ? { workspace_trust_digest: trustResult.workspace_trust_digest, workspace_trust_status: trustResult.workspace_trust_status }
       : {});

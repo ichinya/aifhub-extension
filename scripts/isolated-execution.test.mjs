@@ -425,3 +425,51 @@ test('preflight rejects dirty/context drift, index changes and orphan worker loc
   await refused('state-locked'); assert.equal(await readFile(lock, 'utf8'), 'test-owned orphan');
   await rm(lock); assert.equal((await p.call('preflight', p.start)).ready, true);
 });
+
+test('PR326-1 strict trust checks independent roots at preflight, start and resume', async t => {
+  const p = await project(t, { admitWorkers: false });
+  await appendFile(path.join(p.root, '.git', 'info', 'exclude'), '\n.claude/\n');
+  const policy = buildDefaultPolicy({
+    profile: 'strict',
+    scan_scopes: ['project', 'local'],
+    runtime: { id: 'isolation-fixture', version: '1.0.0', transport: 'cli-dispatch', reload_mode: 'startup' }
+  });
+  const byTask = {};
+  for (const w of p.workers) {
+    const { inventory } = await inspectWorkspaceConfiguration({ workspaceRoot: w.root, policy, logLevel: 'silent' });
+    byTask[w.task_id] = {
+      expected: inventory,
+      approval: {
+        approval_id: w.worker, workspace_scope_id: inventory.workspace_scope_id,
+        config_set_digest: inventory.config_set_digest, runtime_id: policy.runtime.id, runtime_version: policy.runtime.version,
+        head: inventory.source_revision.head, branch: inventory.source_revision.branch,
+        source_scopes: policy.scan_scopes, issued_at: '2026-12-26T00:00:00.000Z'
+      }
+    };
+  }
+  const spec = {
+    policy, by_task: byTask,
+    expectedHelperDigest: createHash('sha256').update(await readFile(fileURLToPath(new URL('./workspace-trust-gate.mjs', import.meta.url)))).digest('hex'),
+    capability: { hook_installed: true }
+  };
+  const input = { ...p.start, workspace_trust: spec };
+  const [first, second] = p.workers.map(w => w.task_id);
+  const swapped = { [first]: byTask[second], [second]: byTask[first] };
+  await assert.rejects(p.call('preflight', { ...p.start, workspace_trust: { ...spec, by_task: swapped } }), { blocked: true });
+  assert.equal((await p.call('preflight', input)).workspace_trust_status, 'admitted');
+  for (const w of p.workers) {
+    await executionCommand('start', {
+      change_id: p.id, run_id: w.run_id, task_id: w.task_id, owner: 'parent', worker: w.worker,
+      role: 'implement', scope: w.files
+    }, { rootDir: w.root });
+  }
+  assert.equal((await p.call('start', input)).workspace_trust_status, 'admitted');
+  assert.equal((await p.call('start', input)).replay, true);
+  const saved = JSON.parse(await p.get('.ai-factory/state/work/execution/isolation/wave-1.json')).record.start;
+  assert.equal(saved.input.workspace_trust.by_task, undefined);
+  const resume = { change_id: p.id, group_id: p.start.group_id, workspace_trust: spec };
+  assert.equal((await p.call('resume', resume)).workspace_trust_status, 'admitted');
+  await mkdir(path.join(p.workers[1].root, '.claude'), { recursive: true });
+  await writeFile(path.join(p.workers[1].root, '.claude', 'settings.local.json'), '{}');
+  await assert.rejects(p.call('resume', resume), { blocked: true });
+});

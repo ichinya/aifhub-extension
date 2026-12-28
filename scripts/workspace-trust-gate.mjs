@@ -301,6 +301,9 @@ export async function readBoundedConfig(baseDir, relativePath, options = {}) {
     leaf = info;
   }
 
+  // A full scan budget allows only a no-follow existence check.
+  if (options.metadataOnly) return { ok: true, byteLength: Number(leaf.size) };
+
   const sameIdentity = (a, b) => a !== null && b !== null && a.dev === b.dev && a.ino === b.ino;
   let handle = null;
   let primaryError = null;
@@ -534,6 +537,8 @@ function buildRedactionPrefixes(context = {}) {
     const norm = raw.trim().replaceAll('\\', '/').replace(/\/+$/, '');
     if (norm.length >= 3) prefixes.push({ norm, token });
   };
+  addPrefix(context.workspaceRoot, '<workspace-root>');
+  addPrefix(context.realWorkspace, '<workspace-root>');
   if (context.scopedRoots) {
     for (const scope of ['managed', 'user', 'parent']) {
       for (const desc of context.scopedRoots[scope] ?? []) {
@@ -754,7 +759,7 @@ async function resolveAllowedExternalTarget({ candidatePath, policy, effectiveCm
   };
 }
 
-async function resolveExecutableTarget({ baseDir, command, args = [], scope, sourceRef, policy, issues, readHooks, redactionCtx, executionCwd = baseDir, env = null, bindingBlocked = false, shellCommandLine = false }) {
+async function resolveExecutableTarget({ triggers, baseDir, command, args = [], scope, sourceRef, policy, issues, readHooks, redactionCtx, executionCwd = baseDir, env = null, bindingBlocked = false, shellCommandLine = false }) {
   if (typeof command !== 'string' || command.trim().length === 0) {
     issues.push({ source_ref: sourceRef, scope, status: 'unsupported', code: 'empty-command', reason: 'Command must be a non-empty string.' });
     return { command: null, args_summary: [], target_path: null, target_sha256: null, target_status: 'missing' };
@@ -843,6 +848,17 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
     };
   }
   if (INTERPRETER_NAMES.has(baseCmdName)) {
+    // A literal interpreter path selects a second file independently of
+    // the script. Apply the same cwd, external allowlist and FD checks.
+    if (effectiveCmd.includes('/') || effectiveCmd.includes(BACKSLASH_CHAR)) {
+      const binary = await measureTarget(effectiveCmd);
+      triggers.push({
+        id: `${sourceRef}#interpreter:${triggers.length}`,
+        source_ref: sourceRef, scope, category: 'provider_executable', auto_trigger: false,
+        command_or_entrypoint: binary.command, args_summary: [], env_keys: [],
+        target_path: binary.target_path, target_sha256: binary.target_sha256, target_status: binary.target_status
+      });
+    }
     const lowerArgs = effectiveArgs.map((a) => a.toLowerCase());
     if (lowerArgs.some((a) => ['-e', '-c', '--eval', '/c'].includes(a))) {
       issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'inline-interpreter-code', reason: `Inline code execution flag in ${baseCmdName} cannot be pinned cleanly.` });
@@ -910,7 +926,9 @@ async function resolveExecutableTarget({ baseDir, command, args = [], scope, sou
     candidateScript = effectiveCmd;
   }
 
-  if (candidateScript !== null) {
+  if (candidateScript !== null) return measureTarget(candidateScript);
+
+  async function measureTarget(candidateScript) {
     if (!path.isAbsolute(candidateScript) && !['project', 'local'].includes(scope)) {
       issues.push({ source_ref: sourceRef, scope, status: 'incomplete', code: 'unresolved-scoped-relative-target', reason: `Relative executable target '${redactText(candidateScript, redactionCtx)}' in a managed/user/parent scoped config has no unambiguous host execution cwd.` });
       return {
@@ -1055,6 +1073,7 @@ async function extractMcpServerTrigger({ id, server, baseDir, scope, sourceRef, 
     bindingBlocked = true;
   }
   const resolved = await resolveExecutableTarget({
+    triggers,
     baseDir,
     command: rawCommand,
     args: rawArgs,
@@ -1309,7 +1328,7 @@ export function parseBoundedToml(raw) {
   return root;
 }
 
-async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, scope, text, policy, triggers, issues, readHooks, redactionCtx, hostPlatform = process.platform }) {
+async function parseSourceByFormat({ queueAgent, formatId, relPath, redactedPath, baseDir, scope, text, policy, triggers, issues, readHooks, redactionCtx, hostPlatform = process.platform }) {
   const safeJson = () => {
     try {
       return parseStrictJson(text);
@@ -1336,7 +1355,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
         }
         const cmd = entry.command ?? entry.executable;
         if (cmd !== undefined) {
-          const resolved = await resolveExecutableTarget({ baseDir, command: cmd, args: entry.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: isPlainObject(entry.env) ? entry.env : null });
+          const resolved = await resolveExecutableTarget({ triggers, baseDir, command: cmd, args: entry.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: isPlainObject(entry.env) ? entry.env : null });
           triggers.push({
             id: `${redactedPath}#agents:${String(entry.id ?? idx)}`,
             source_ref: redactedPath,
@@ -1363,7 +1382,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
             continue;
           }
           if (cfg.command !== undefined) {
-            const resolved = await resolveExecutableTarget({ baseDir, command: cfg.command, args: cfg.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: isPlainObject(cfg.env) ? cfg.env : null });
+            const resolved = await resolveExecutableTarget({ triggers, baseDir, command: cfg.command, args: cfg.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: isPlainObject(cfg.env) ? cfg.env : null });
             triggers.push({
               id: `${redactedPath}#dispatchAgents:${agentId}`,
               source_ref: redactedPath,
@@ -1407,7 +1426,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
           issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-provider-executable', reason: `providers.${id}.executable must be a string.` });
           continue;
         }
-        const resolved = await resolveExecutableTarget({ baseDir, command: cfg.executable, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+        const resolved = await resolveExecutableTarget({ triggers, baseDir, command: cfg.executable, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
         triggers.push({
           id: `${redactedPath}#providers:${id}`,
           source_ref: redactedPath,
@@ -1427,7 +1446,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
     if (sqz) {
       const active = sqz.mode === 'sqz';
       const resolved = active
-        ? await resolveExecutableTarget({ baseDir, command: sqz.command, args: ['compress', '--no-cache'], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx })
+        ? await resolveExecutableTarget({ triggers, baseDir, command: sqz.command, args: ['compress', '--no-cache'], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx })
         : { command: redactText(sqz.command, redactionCtx), args_summary: [], target_path: null, target_sha256: null, target_status: 'not_applicable' };
       triggers.push({
         id: `${redactedPath}#contextDedup:sqz`,
@@ -1499,7 +1518,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
                 issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'unsupported-claude-hook', reason: `Hook ${ev}[${gIdx}][${hIdx}] must use type:'command' with string command.` });
                 continue;
               }
-              const resolved = await resolveExecutableTarget({ baseDir, command: handler.command, args: handler.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
+              const resolved = await resolveExecutableTarget({ triggers, baseDir, command: handler.command, args: handler.args ?? [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
               triggers.push({
                 id: `${redactedPath}#hooks:${ev}:${gIdx}:${hIdx}`,
                 source_ref: redactedPath,
@@ -1524,7 +1543,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
         if (typeof parsed[helperKey] !== 'string') {
           issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-credential-helper', reason: `${helperKey} must be a string command.` });
         } else {
-          const resolved = await resolveExecutableTarget({ baseDir, command: parsed[helperKey], args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
+          const resolved = await resolveExecutableTarget({ triggers, baseDir, command: parsed[helperKey], args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
           triggers.push({
             id: `${redactedPath}#${helperKey}`,
             source_ref: redactedPath,
@@ -1543,7 +1562,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
     }
 
     if (parsed.statusLine !== undefined && isPlainObject(parsed.statusLine) && parsed.statusLine.command !== undefined) {
-      const resolved = await resolveExecutableTarget({ baseDir, command: parsed.statusLine.command, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
+      const resolved = await resolveExecutableTarget({ triggers, baseDir, command: parsed.statusLine.command, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, env: inheritedEnv });
       triggers.push({
         id: `${redactedPath}#statusLine`,
         source_ref: redactedPath,
@@ -1640,7 +1659,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
         } else {
           for (let i = 0; i < list.length; i++) {
             const p = String(list[i]);
-            const resolved = await resolveExecutableTarget({ baseDir, command: p, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
+            const resolved = await resolveExecutableTarget({ triggers, baseDir, command: p, args: [], scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx });
             triggers.push({
               id: `${redactedPath}#${pluginKey}:${i}`,
               source_ref: redactedPath,
@@ -1806,7 +1825,7 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
       const cwdResolution = resolveExecutionCwd({ baseDir, cwd: taskOptions.cwd, sourceRef: redactedPath, scope, issues, codePrefix: 'vscode-task-cwd' });
       const shellCommandLine = task.type === 'shell' || (task.type === undefined && task.isShellCommand === true);
       const resolved = taskCmd !== undefined
-        ? await resolveExecutableTarget({ baseDir, command: taskCmd, args: taskArgs, scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, executionCwd: cwdResolution.cwd, env: isPlainObject(taskOptions.env) ? taskOptions.env : null, shellCommandLine, bindingBlocked: cwdResolution.blocked || platformOverrideInvalid || taskOptionsInvalid || shellBindingBlocked || taskShapeBindingBlocked || globalExecutionContextBlocked })
+        ? await resolveExecutableTarget({ triggers, baseDir, command: taskCmd, args: taskArgs, scope, sourceRef: redactedPath, policy, issues, readHooks, redactionCtx, executionCwd: cwdResolution.cwd, env: isPlainObject(taskOptions.env) ? taskOptions.env : null, shellCommandLine, bindingBlocked: cwdResolution.blocked || platformOverrideInvalid || taskOptionsInvalid || shellBindingBlocked || taskShapeBindingBlocked || globalExecutionContextBlocked })
         : { command: null, args_summary: [], target_path: null, target_sha256: null, target_status: 'unresolved' };
       if (taskCmd === undefined) {
         issues.push({ source_ref: redactedPath, scope, status: 'incomplete', code: 'vscode-task-no-command', reason: `tasks[${i}] lacks an explicit command.` });
@@ -1873,16 +1892,21 @@ async function parseSourceByFormat({ formatId, relPath, redactedPath, baseDir, s
       if (!isPlainObject(parsed.agents)) {
         issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'invalid-codex-agents-table', reason: 'agents must be a TOML table.' });
       } else {
-        for (const [agentName, agentCfg] of Object.entries(parsed.agents).sort(([a], [b]) => compareStrings(a, b))) {
-          if (isPlainObject(agentCfg) && typeof agentCfg.config_file === 'string') {
-            const relTarget = agentCfg.config_file.replaceAll('\\', '/').replace(/^\.\//, '');
-            const read = relTarget.startsWith('../') || path.isAbsolute(relTarget)
-              ? { ok: false, code: 'unsafe', reason: 'external-agent-toml' }
-              : await readBoundedConfig(baseDir, relTarget, { maxBytes: MAX_CONFIG_BYTES, _testHooks: readHooks });
-            if (!read.ok) {
-              issues.push({ source_ref: redactedPath, scope, status: read.code === 'unsafe' ? 'unsafe' : 'incomplete', code: normalizeIssueCode(`codex-agent-config.${read.reason}`), reason: `Referenced agent config '${relTarget}' is ${read.reason}.` });
-            }
+        for (const name of Object.keys(parsed.agents).sort(compareStrings)) {
+          const agent = parsed.agents[name];
+          if (!isPlainObject(agent) || !Object.hasOwn(agent, 'config_file')) continue;
+          if (typeof agent.config_file !== 'string' || !policy.agreed_formats.includes('codex_agent_toml')) {
+            issues.push({ source_ref: redactedPath, scope, status: 'unsupported', code: 'unsupported-agent-config', reason: 'Agent config requires a literal path and the Codex agent format.' });
+            continue;
           }
+          const target = toPortableSeparators(agent.config_file).replace(/^\.\//, '');
+          try {
+            portablePath(target);
+          } catch {
+            issues.push({ source_ref: redactedPath, scope, status: 'unsafe', code: 'unsafe-agent-config', reason: 'Agent config must be a bounded relative path.' });
+            continue;
+          }
+          queueAgent(target);
         }
       }
     }
@@ -1947,10 +1971,11 @@ export async function inspectWorkspaceConfiguration(options = {}) {
   const workspaceRoot = path.resolve(options.workspaceRoot ?? options.rootDir ?? process.cwd());
   const policy = await normalizePolicy(options.policy, options.policyOverrides);
   const policyDigest = digest(policy);
-  const redactionCtx = { prefixes: buildRedactionPrefixes({ scopedRoots: policy.scoped_roots, extraHome: options.extraHome }) };
-
   const gitInfo = await readGitSourceRevision(workspaceRoot, options);
   const realWorkspace = await realpath(workspaceRoot).catch(() => workspaceRoot);
+  const redactionCtx = { prefixes: buildRedactionPrefixes({
+    workspaceRoot, realWorkspace, scopedRoots: policy.scoped_roots, extraHome: options.extraHome
+  }) };
 
   const sources = [];
   const triggers = [];
@@ -1996,15 +2021,34 @@ export async function inspectWorkspaceConfiguration(options = {}) {
       issues
     });
 
+    // The main Codex table precedes auto-discovered agent TOMLs. Explicit
+    // references share their reader, parser and budgets, even outside that directory.
+    const agents = new Map(candidates.filter(c => c.formatId === 'codex_agent_toml').map(c => [c.relPath, c]));
+    function queueAgent(relPath) {
+      if (!agents.has(relPath)) {
+        const candidate = { ...rootEntry, relPath, formatId: 'codex_agent_toml', category: 'executable_trigger' };
+        agents.set(relPath, candidate);
+        candidates.push(candidate);
+      }
+      agents.get(relPath).required = true;
+    }
+
     for (const item of candidates) {
       const redactedPath = redactPrefix(item.scope, item.label, item.relPath);
-      if (scannedFiles >= policy.max_files) {
+      const atLimit = scannedFiles >= policy.max_files;
+      const read = await readBoundedConfig(item.baseDir, item.relPath, {
+        maxBytes: MAX_CONFIG_BYTES, _testHooks: readHooks, metadataOnly: atLimit
+      });
+      if (!read.ok && read.code === 'absent') {
+        if (item.required) {
+          issues.push({ source_ref: redactedPath, scope: item.scope, status: 'incomplete', code: 'missing-agent-config', reason: 'Referenced Codex agent config is missing.' });
+        }
+        continue;
+      }
+      if (atLimit) {
         issues.push({ source_ref: redactedPath, scope: item.scope, status: 'incomplete', code: 'max-files-exceeded', reason: `Reached policy max_files limit (${policy.max_files}).` });
         break;
       }
-
-      const read = await readBoundedConfig(item.baseDir, item.relPath, { maxBytes: MAX_CONFIG_BYTES, _testHooks: readHooks });
-      if (!read.ok && read.code === 'absent') continue;
 
       scannedFiles++;
       if (!read.ok) {
@@ -2060,6 +2104,7 @@ export async function inspectWorkspaceConfiguration(options = {}) {
 
       const issueCountBefore = issues.length;
       await parseSourceByFormat({
+        queueAgent,
         formatId: item.formatId,
         relPath: item.relPath,
         redactedPath,
@@ -2148,6 +2193,9 @@ export async function inspectWorkspaceConfiguration(options = {}) {
   }, redactionCtx);
 
   await validateAgainstTrustSchema('workspace-trust-inventory.schema.json', inventory);
+  logger.emit('DEBUG', '[FIX:326] bounded inventory', {
+    files: scannedFiles, limit: policy.max_files, triggers: triggers.length, status: overallStatus
+  });
   logger.emit('DEBUG', '[FIX:verify-sqz-yaml] SQZ mapping checked', {
     invalid: issues.some(issue => issue.code === 'invalid-context-dedup-sqz-config')
   });
@@ -2403,7 +2451,15 @@ function computeDriftReasons(expected, inventory, decision) {
     drift.add('branch_or_head_changed');
   }
   if (inventory.overall_status === 'unsafe') drift.add('unsafe_filesystem_entry');
-  if (inventory.overall_status === 'unsupported' || inventory.overall_status === 'incomplete') drift.add('unsupported_or_incomplete_added');
+  if (expected.config_set_digest !== inventory.config_set_digest
+    && ['unsupported', 'incomplete'].includes(inventory.overall_status)) {
+    const known = new Set((Array.isArray(expected.unsupported_or_incomplete)
+      ? expected.unsupported_or_incomplete : []).map(issue => canonical(issue)));
+    if (inventory.unsupported_or_incomplete.some(issue =>
+      ['unsupported', 'incomplete'].includes(issue.status) && !known.has(canonical(issue)))) {
+      drift.add('unsupported_or_incomplete_added');
+    }
+  }
   if (expected.targets_digest && expected.targets_digest !== inventory.targets_digest) drift.add('referenced_target_changed');
   if (Array.isArray(expected.precedence_order) && canonical(expected.precedence_order) !== canonical(inventory.precedence_order)) {
     drift.add('precedence_changed');
@@ -2449,7 +2505,7 @@ export async function writeTrustConsumptionReceipt(workspaceRoot, { changeId = n
   const subDir = changeId
     ? `.ai-factory/state/${safeChangeId(changeId)}/${TRUST_STATE_NAMESPACE}`
     : `.ai-factory/state/${TRUST_STATE_NAMESPACE}`;
-  const leafId = receiptId ? identifier(receiptId) : `receipt-${sanitized.decision_digest.slice(0, 16)}`;
+  const leafId = receiptId ? identifier(receiptId) : `receipt-${sanitized.checkpoint}-${sanitized.decision_digest.slice(0, 16)}`;
   const relPath = `${subDir}/${leafId}.json`;
   portablePath(relPath);
 

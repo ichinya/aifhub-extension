@@ -420,14 +420,26 @@ async function runCommand(command, args, options = {}) {
     environment: env,
     comSpec: env.ComSpec
   });
-  const result = await runner({
-    command,
-    args,
-    cwd,
-    timeoutMs,
-    maxBuffer: MCP_PROCESS_OUTPUT_LIMIT_BYTES
+  let child, timer;
+  // execFile's timeout sends a signal but its callback still waits for close.
+  // Keep the sequential MCP loop independent of that callback.
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => {
+      resolve({ exitCode: null, timedOut: true, processCode: 'ETIMEDOUT' });
+      if (child && child.exitCode == null && child.signalCode == null) {
+        try { child.kill('SIGKILL'); } catch { /* The process may already have exited. */ }
+      }
+    }, timeoutMs);
   });
-  return processResultForModel(result);
+  try {
+    const running = runner({
+      command, args, cwd, timeoutMs, maxBuffer: MCP_PROCESS_OUTPUT_LIMIT_BYTES,
+      onChild: process => { child = process; }
+    });
+    return processResultForModel(await Promise.race([running, deadline]));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function hasFile(filePath) {
@@ -460,7 +472,8 @@ async function searchSkills(args, options = {}) {
   const runner = options.runner || runCommand;
   const result = processResultForModel(await runner(command, ['search', query], {
     cwd: rootDir,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
+    timeoutMs: options.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
+    processRunner: options.processRunner,
     env: await filteredProcessEnvironment(options, { cwd: rootDir, projectRoot: rootDir }),
     projectRoot: rootDir
   }));
@@ -546,7 +559,8 @@ async function runSkillTests(args, options = {}) {
   const runner = options.runner || runCommand;
   const result = processResultForModel(await runner(testCommand.command, testCommand.args, {
     cwd: target.absolutePath,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
+    timeoutMs: options.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS,
+    processRunner: options.processRunner,
     env: await filteredProcessEnvironment(options, { cwd: target.absolutePath, projectRoot: rootDir }),
     projectRoot: rootDir
   }));
@@ -760,7 +774,9 @@ export async function startMcpServer({
   projectRoot,
   cwd,
   env = process.env,
-  runner
+  runner,
+  processRunner,
+  commandTimeoutMs
 } = {}) {
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
   const mcpSessionId = `mcp-${randomUUID()}`;
@@ -784,7 +800,9 @@ export async function startMcpServer({
       replayAvailable: false,
       cwd: resolvedProjectRoot,
       env,
-      runner
+      runner,
+      processRunner,
+      commandTimeoutMs
     });
     if (response) {
       output.write(`${JSON.stringify(response)}\n`);

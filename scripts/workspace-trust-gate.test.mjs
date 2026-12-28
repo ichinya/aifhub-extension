@@ -1268,7 +1268,7 @@ describe('WorkspaceTrustGate redacted consumption receipts and QA namespace', ()
     );
   });
 
-  it('keeps QA snapshots stable for both filesystem and injected provider paths and rejects self-referential trust roots', async () => {
+  it('PR326-4 keeps QA snapshots stable for both filesystem and injected provider paths and rejects self-referential trust roots', async () => {
     const root = await tempRoot('aif-wtg-qa-');
     await mkdir(path.join(root, 'src'), { recursive: true });
     await mkdir(path.join(root, 'openspec', 'changes', 'work'), { recursive: true });
@@ -1316,6 +1316,7 @@ describe('WorkspaceTrustGate redacted consumption receipts and QA namespace', ()
     };
     await writeTrustConsumptionReceipt(root, { changeId: 'work', receipt, receiptId: 'qa-target' });
     await writeTrustConsumptionReceipt(root, { receipt, receiptId: 'qa-project' });
+    await writeTrustConsumptionReceipt(root, { changeId: 'other-change', receipt });
     const afterWrite = await observeQaSnapshot(store, payload);
     assert.deepEqual(afterWrite, before, 'redacted receipt writes must not shift the QA filesystem-provider snapshot');
     await rm(path.join(root, '.ai-factory', 'state'), { recursive: true, force: true, maxRetries: 3 });
@@ -1323,6 +1324,7 @@ describe('WorkspaceTrustGate redacted consumption receipts and QA namespace', ()
 
     const leakedTarget = `.ai-factory/state/work/${TRUST_STATE_NAMESPACE}/injected.json`;
     const leakedProject = `.ai-factory/state/${TRUST_STATE_NAMESPACE}/injected.json`;
+    const leakedOther = `.ai-factory/state/other-change/${TRUST_STATE_NAMESPACE}/injected.json`;
     const injected = {
       observe: async () => ({
         complete: true,
@@ -1333,10 +1335,11 @@ describe('WorkspaceTrustGate redacted consumption receipts and QA namespace', ()
           'src/a.js': Buffer.from('source\n'),
           [leakedTarget]: Buffer.from('{}'),
           [leakedProject]: Buffer.from('{}'),
+          [leakedOther]: Buffer.from('{}'),
         },
         directory_names: [`.ai-factory/state/work/${TRUST_STATE_NAMESPACE}`, `.ai-factory/state/${TRUST_STATE_NAMESPACE}`],
-        ignored_names: [leakedTarget, leakedProject],
-        changed_paths: [leakedTarget, leakedProject],
+        ignored_names: [leakedTarget, leakedProject, leakedOther],
+        changed_paths: [leakedTarget, leakedProject, leakedOther],
       }),
     };
     const projected = await observeQaSnapshot(store, payload, { SnapshotProvider: injected });
@@ -1346,7 +1349,7 @@ describe('WorkspaceTrustGate redacted consumption receipts and QA namespace', ()
     assert.ok(!projected.changed_paths.some(leaks), 'injected-provider changed_paths must not leak workspace-trust');
     assert.ok(projected.files['src/a.js'], 'the real declared input remains projected');
 
-    for (const namespaceRoot of [`.ai-factory/state/work/${TRUST_STATE_NAMESPACE}`, `.ai-factory/state/${TRUST_STATE_NAMESPACE}`]) {
+    for (const namespaceRoot of [path.posix.dirname(leakedOther), `.ai-factory/state/work/${TRUST_STATE_NAMESPACE}`, `.ai-factory/state/${TRUST_STATE_NAMESPACE}`]) {
       const poisoned = JSON.parse(JSON.stringify(payload));
       poisoned.checks[0].inputs = [namespaceRoot];
       await assert.rejects(
@@ -1552,5 +1555,101 @@ describe('WorkspaceTrustGate CLI contract and redaction', () => {
     assert.match(redacted, /<redacted:secret>/);
     assert.match(redacted, /<redacted:userinfo>@/);
     assert.match(redacted, /<user-home>/);
+  });
+});
+
+describe('PR review of workspace trust', () => {
+  it('PR326-5 only existing files count against the inventory limit', async () => {
+    const root = await tempRoot();
+    const policy = trustPolicy({ max_files: 1, agreed_formats: ['claude_mcp_json', 'claude_settings_json'] });
+    const opened = [];
+    const inspect = () => inspectWorkspaceConfiguration(baseOptions(root, {
+      policy, _testHooks: { afterOpen: name => opened.push(name) }
+    }));
+    await writeJson(root, '.mcp.json', { mcpServers: {} });
+    assert.equal((await inspect()).inventory.overall_status, 'complete');
+    await writeJson(root, '.claude/settings.json', {});
+    const { inventory } = await inspect();
+    assert.ok(inventory.unsupported_or_incomplete.some(x => x.code === 'max-files-exceeded'));
+    assert.ok(!opened.includes('.claude/settings.json'));
+  });
+
+  it('PR326-6 repeated incomplete observations stay denied without false drift', async () => {
+    const root = await tempRoot();
+    await writeJson(root, '.mcp.json', { mcpServers: { demo: { command: 'node', args: ['absent.mjs'] } } });
+    const opts = baseOptions(root);
+    const { inventory } = await inspectWorkspaceConfiguration(opts);
+    assert.equal(inventory.overall_status, 'incomplete');
+    const { consumption } = await verifyConsumedConfiguration({ ...opts, expected: inventory });
+    assert.equal(consumption.decision_status, 'incomplete');
+    assert.equal(consumption.admitted, false);
+    assert.deepEqual(consumption.drift_reasons, []);
+    await writeJson(root, '.mcp.json', { mcpServers: { demo: { command: 'node', args: ['different.mjs'] } } });
+    const changed = await verifyConsumedConfiguration({ ...opts, expected: inventory });
+    assert.ok(changed.consumption.drift_reasons.includes('unsupported_or_incomplete_added'));
+  });
+
+  it('PR326-7 two checkpoints of one decision keep independent receipts', async () => {
+    const root = await tempRoot();
+    const { consumption } = await verifyConsumedConfiguration(baseOptions(root));
+    const write = checkpoint => writeTrustConsumptionReceipt(root, { receipt: { ...consumption, checkpoint } });
+    const first = await write('pre_dispatch');
+    const second = await write('reload');
+    assert.notEqual(first.relativePath, second.relativePath);
+    assert.equal((await readJson(path.join(root, first.relativePath))).checkpoint, 'pre_dispatch');
+    assert.equal((await readJson(path.join(root, second.relativePath))).checkpoint, 'reload');
+  });
+
+  it('PR326-8 approval cannot survive changing an explicit local interpreter alone', async () => {
+    const root = await tempRoot();
+    await writeJson(root, '.mcp.json', { mcpServers: { demo: { command: './bin/node', args: ['script.mjs'] } } });
+    await mkdir(path.join(root, 'bin'));
+    await writeFile(path.join(root, 'script.mjs'), '// stable');
+    const interpreter = path.join(root, 'bin', 'node');
+    await writeFile(interpreter, 'marker A');
+    const { inventory, policy, approval, result } = await approvedEvaluation(root);
+    assert.equal(result.decision.admitted, true);
+    await writeFile(interpreter, 'marker B');
+    const next = await evaluateWorkspaceTrust(baseOptions(root, {
+      policy, approval, expectedHelperDigest: await helperDigest(), capability: { hook_installed: true }
+    }));
+    assert.equal(next.decision.admitted, false);
+    assert.notEqual(next.inventory.targets_digest, inventory.targets_digest);
+    await rm(interpreter);
+    assert.equal((await inspectWorkspaceConfiguration(baseOptions(root))).inventory.overall_status, 'incomplete');
+  });
+
+  it('PR326-9 agent config_file outside discovery participates in approval and scan limits', async () => {
+    const root = await tempRoot();
+    await mkdir(path.join(root, '.codex'));
+    await writeFile(path.join(root, '.codex/config.toml'), '[agents.review]\nconfig_file = "role.toml"\n');
+    const role = path.join(root, 'role.toml');
+    await writeFile(role, 'model = "first"\n');
+    const { policy, approval, result } = await approvedEvaluation(root);
+    assert.equal(result.decision.admitted, true);
+    await writeFile(role, 'model = "second"\n');
+    const next = await evaluateWorkspaceTrust(baseOptions(root, {
+      policy, approval, expectedHelperDigest: await helperDigest(), capability: { hook_installed: true }
+    }));
+    assert.equal(next.decision.admitted, false);
+    assert.equal(next.inventory.sources.filter(s => s.rel_or_redacted_path === 'role.toml').length, 1);
+    const limited = await inspectWorkspaceConfiguration(baseOptions(root, { policy: trustPolicy({ max_files: 1 }) }));
+    assert.ok(limited.inventory.unsupported_or_incomplete.some(x => x.code === 'max-files-exceeded'));
+    await writeFile(role, '[mcp_servers.nested]\ncommand = "node"\nargs = ["missing.mjs"]\n');
+    assert.equal((await inspectWorkspaceConfiguration(baseOptions(root))).inventory.overall_status, 'incomplete');
+    await rm(role);
+    assert.equal((await inspectWorkspaceConfiguration(baseOptions(root))).inventory.overall_status, 'incomplete');
+  });
+
+  it('PR326-10 public inventory masks both lexical and canonical workspace paths', async () => {
+    const root = await tempRoot('private-tree-');
+    const actual = await realpath(root);
+    await writeJson(root, '.mcp.json', { mcpServers: { demo: {
+      command: 'node', args: ['script.mjs', '--dir=' + root, path.join(actual, 'nested')]
+    } } });
+    await writeFile(path.join(root, 'script.mjs'), '// marker');
+    const { inventory } = await inspectWorkspaceConfiguration(baseOptions(root));
+    assert.ok(!JSON.stringify(inventory).includes(path.basename(root)));
+    assert.ok(inventory.triggers[0].args_summary.some(a => a.endsWith('/nested')));
   });
 });

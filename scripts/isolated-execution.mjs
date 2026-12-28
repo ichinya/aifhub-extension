@@ -71,7 +71,16 @@ function view(record, state, extra = {}) {
     abandoned: state.abandoned ?? null, ...extra };
 }
 
-function trustSpecForWorker(spec) {
+function recordedStartInput(input) {
+  const saved = structuredClone(input);
+  if (saved.workspace_trust?.by_task !== undefined) {
+    // Bind replays without copying every approved inventory into the journal.
+    saved.workspace_trust = { input_digest: digest(saved.workspace_trust) };
+  }
+  return saved;
+}
+
+function trustSpecForWorker(spec, taskId) {
   const value = spec === true ? {} : { ...spec };
   delete value.rootDir;
   delete value.workspaceRoot;
@@ -79,6 +88,21 @@ function trustSpecForWorker(spec) {
     value.workspaceTrust = { ...value.workspaceTrust };
     delete value.workspaceTrust.rootDir;
     delete value.workspaceTrust.workspaceRoot;
+  }
+  const byTask = value.by_task;
+  if (byTask !== undefined) {
+    requireValue(byTask && typeof byTask === 'object' && !Array.isArray(byTask)
+      && Object.hasOwn(byTask, taskId), 'workspace-trust-missing-task', true);
+    const entry = byTask[taskId];
+    requireValue(entry && typeof entry === 'object' && !Array.isArray(entry)
+      && Object.keys(entry).every(key => key === 'approval' || key === 'expected'), 'workspace-trust-invalid-task', true);
+    // Only the two per-root inputs vary. Neither a shared nor a nested
+    // approval may silently fill a missing task credential.
+    delete value.by_task;
+    for (const key of ['approval', 'expected']) {
+      if (value.workspaceTrust && typeof value.workspaceTrust === 'object') delete value.workspaceTrust[key];
+      value[key] = Object.hasOwn(entry, key) ? entry[key] : undefined;
+    }
   }
   return value;
 }
@@ -93,11 +117,14 @@ async function admitIsolationTrust(spec, context, assignments) {
     const itemContext = typeof context === 'function' ? context(assignment) : context;
     try {
       results.push({ task_id: assignment.task_id, result: await assertWorkspaceTrustAdmission({
-        ...trustSpecForWorker(spec), ...itemContext, rootDir: assignment.root, workspaceRoot: assignment.root
+        ...trustSpecForWorker(spec, assignment.task_id), ...itemContext, rootDir: assignment.root, workspaceRoot: assignment.root
       }) });
     } catch (error) {
       failures.push({ task_id: assignment.task_id, error });
     }
+  }
+  if (process.env.AIFHUB_ISOLATION_DEBUG === '1') {
+    console.error('[FIX:326] isolation trust', { tasks: assignments.length, denied: failures.length });
   }
   if (failures.length) throw failures[0].error;
   const bindings = Object.fromEntries(results.map(({ task_id, result }) => [task_id, {
@@ -291,7 +318,7 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
     const existing = await readRecord(store, input);
     if (action === 'isolation-start') {
       if (existing) {
-        requireValue(same(existing.start.input, input), 'conflicting-isolation-replay', true);
+        requireValue(same(existing.start.input, recordedStartInput(input)), 'conflicting-isolation-replay', true);
         return view(existing, isolationState(existing), { replay: true, historical: true });
       }
       const source = await groupAdmission(store, input);
@@ -325,7 +352,7 @@ export async function isolatedExecutionCommand(action, input, options = {}, exec
       const record = {
         schema: ISOLATION_SCHEMA,
         start: {
-          input: structuredClone(input),
+          input: recordedStartInput(input),
           identity: rootIdentity,
           source: sourceRecord(source),
           context: source.context,

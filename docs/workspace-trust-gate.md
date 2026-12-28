@@ -162,6 +162,10 @@ Live host qualification в v1 — `NOTRUN`: gate не запускает real Cl
 
 Target binding использует effective execution context, а не только базовую директорию source file: relative MCP script args разрешаются через literal server `cwd` внутри inspected root, а VS Code tasks используют override для текущей host platform (`windows`/`osx`/`linux`) до base fallback, при этом platform `options.env` merged по ключам с base env, как в VS Code, а opaque task types outside literal `process`/`shell` execution, custom `options.shell`, unknown execution-affecting task keys или unsupported top-level execution context рядом с `tasks[]` делают binding unprovable; simple literal `process`/`shell` tasks остаются measurable только в bounded token alphabet без whitespace/quoting ambiguity, потому что shell metacharacters и expansion уже переводят target в `dynamic`/`unresolved`. Interpreter preload/module flags (`-r`, `--require`, `--import`, `-m`), leading loader/mode options, loader-affecting env keys (`PATH`, `NODE_OPTIONS`, `COMSPEC`, `SystemRoot`/`SYSTEMROOT`, preload и shell variables), opaque `envFile`, Windows `%VAR%`/`!VAR!`/`$env:` expansion и shell tilde/glob/brace expansion не позволяют доказать один precise executable target и поэтому дают `unresolved`/`dynamic`, а не hash неправильного или incomplete file. Relative executable target в `managed`/`user`/`parent` scoped config также остаётся `unresolved`: у такого источника нет одной unambiguous host execution cwd, поэтому gate не приписывает approval байтам из scoped root или project root наугад. Runtime-active SQZ inventory повторяет indentation/default semantics фактического `context-dedup` parser: implicit `sqz` в активном `mode: sqz` инвентаризируется, но как bare PATH executable остаётся unresolved до explicit canonical binding.
 
+При явном пути к интерпретатору, например `./bin/node scripts/worker.mjs`, инспектор отдельно измеряет бинарный файл и скрипт. Изменение любого из них отменяет прежнее одобрение. Для абсолютного пути действует список разрешённых внешних исполняемых файлов. Непроверяемая зависимость блокирует строгий допуск.
+
+В секции `[agents.<name>]` Codex путь `config_file` проверяется относительно корня источника. Указанный TOML проходит тот же разбор, что и файлы из `.codex/agents/`, включая проверку вложенных MCP-команд. Один путь учитывается один раз. Отсутствие обязательного файла блокирует допуск. Необязательные отсутствующие пути не расходуют `max_files`. При повторном наблюдении неизменной неполной конфигурации сохраняется `incomplete`.
+
 OpenCode hashing строго byte-exact. Добавление или изменение `$schema` в `opencode.json` меняет raw SHA-256 и инвалидирует прежний approval. Это intentional behavior для OpenCode V1; approved V2 shape также хэшируется byte-exact.
 
 Instruction-only файлы могут описывать setup, hooks или MCP, но само их содержимое не создаёт executable grant. Они входят в `instruction_only` с SHA-256 и provenance metadata, а не в `triggers`.
@@ -185,7 +189,9 @@ Bootstrap paradox нельзя решить изнутри недоверенн�
 
 Первая форма используется при `--change <change-id>`, вторая — project-scoped. Writes атомарные через unique temporary file и rename. Symlink/junction, hardlink, non-directory path и unsafe existing target отклоняются до записи.
 
-Receipt не содержит secret values, URI userinfo, private key material, абсолютный workspace root или home/profile paths. Inventory сохраняет env var names, но не их values. Эти runtime paths входят в closed QA namespace: их создание или удаление не должно вызывать `ignored-membership-drift`, а объявление самого trust namespace QA input root отклоняется как `self-referential-input`.
+По умолчанию имя имеет вид `receipt-<checkpoint>-<первые 16 символов decision_digest>.json`. Разные контрольные точки сохраняются раздельно. Явный `receiptId` задаёт имя без изменений. QA исключает обе формы служебных путей для всех изменений. Попытка объявить такой путь входом QA даёт `self-referential-input`.
+
+В отчёте инвентаризации абсолютный корень рабочего дерева и его канонический путь заменяются на `<workspace-root>`, в том числе в аргументах команд. Значения переменных окружения, секреты и домашние каталоги скрыты.
 
 ## Execution, Delivery И Isolation Integration
 
@@ -196,9 +202,13 @@ Integration opt-in. Если caller не передал `workspace_trust`, exist
 - execution `start`/`batch-start` — checkpoint `execution_start` до durable publication;
 - execution `resume` и delivery admission — checkpoint `reload` до reload/dispatch;
 - delivery prepare — checkpoint `delivery_prepare` до create/send request;
-- isolation preflight/start/resume — checkpoint `isolation_preflight` до worker start/resume.
+- для изолированных исполнителей предусмотрены отдельные точки `isolation_preflight`, `isolation_start` и `isolation_resume`.
 
 Caller передаёт `{ policy, approval?, capability?, expected? }` через `workspace_trust`. Trusted host должен хранить approved redacted inventory вне workspace, если требуются точные drift reasons. Внутри execution record сохраняется только digest/status binding, не approval и не второй approval store.
+
+Для нескольких рабочих деревьев хост передаёт `workspace_trust.by_task` с ключами `task_id` при каждой проверке группы. У каждого задания свои `approval` и необязательный `expected`. Политика и параметры проверки остаются общими. Корень берётся из проверенного назначения. Пропущенное задание или подмена одобрений блокирует строгий допуск.
+
+После отказа в доверии повторите подготовку с тем же UUID и действующим строгим одобрением. Если запрос уже подготовлен, можно продолжить через отправку или восстановление. Сохраняются исходное содержимое, проверка идентичности и требование явного повтора после предыдущей попытки отправки.
 
 ## Что Gate Не Делает
 
@@ -215,6 +225,8 @@ Caller передаёт `{ policy, approval?, capability?, expected? }` чере
 По умолчанию инспектор пишет предупреждения и ошибки в `stderr` (`LOG_LEVEL=warn`). Для подробной диагностики задайте `LOG_LEVEL=debug` на время запуска. Допустимы также `verbose`, `info`, `standard`, `warning`, `error` и `silent`. Незнакомое значение вызывает ошибку `invalid-log-level`.
 
 Для диагностики отказа при доставке задайте `AIFHUB_HOST_DELIVERY_DEBUG=1` в окружении процесса доставки. В `stderr` появится запись `[FIX:sec-delivery-inspect]` с кодом ошибки, этапом проверки и признаками `inspect` и `persisted`. Переключатель независим от `LOG_LEVEL` и по умолчанию выключен. После диагностики удалите переменную из окружения.
+
+Чтобы проверить допуск изолированных исполнителей, задайте `AIFHUB_ISOLATION_DEBUG=1` в окружении процесса, который запускает или возобновляет группу. После проверки всех рабочих деревьев в `stderr` появится запись `[FIX:326] isolation trust`. Поле `tasks` показывает общее число назначений, а `denied` — сколько проверок завершилось исключением. Нулевое значение `denied` само по себе не подтверждает строгий допуск. Вывод по умолчанию выключен и не зависит от `LOG_LEVEL`. После диагностики удалите переменную из окружения.
 
 | Symptom | Meaning | Action |
 |---|---|---|

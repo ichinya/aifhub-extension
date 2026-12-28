@@ -232,7 +232,9 @@ export async function deliveryStore(options) {
         validateDeliveryRequest(r);
         requireValue(equal(r.slot, j.record.slot) && equal(r.target, j.record.target) && r.request_uuid === j.request_uuid, 'delivery-identity-conflict', true);
         requireValue(j.record.revision >= r.revision && (j.record.revision !== r.revision || equal(j.record, r)), 'invalid-delivery-journal', true);
-        if (r.phase !== 'reserved') requireValue(equal(frozenRequest(r), frozenRequest(j.record)), 'delivery-identity-conflict', true);
+        // A validated trust-blocked reservation can also precede the first
+        // prepared journal if persistence stopped before the registry write.
+        if (r.identity !== null) requireValue(equal(frozenRequest(r), frozenRequest(j.record)), 'delivery-identity-conflict', true);
       }
       r = j.record;
     }

@@ -11,6 +11,20 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
+async function removeMcpFixture(root) {
+  const debug = process.env.LOG_LEVEL === 'debug';
+  // A Windows session directory may still be non-empty just after its entries are removed.
+  const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 20 };
+  if (debug) console.error('[FIX:326] MCP cleanup start', { maxRetries: options.maxRetries });
+  try {
+    await rm(root, options);
+    if (debug) console.error('[FIX:326] MCP cleanup complete');
+  } catch (error) {
+    if (debug) console.error('[FIX:326] MCP cleanup failed', { code: error.code });
+    throw error;
+  }
+}
+
 async function readRepoFile(relPath) {
   return readFile(path.join(REPO_ROOT, relPath), 'utf8');
 }
@@ -101,7 +115,7 @@ describe('AIFHub MCP extension contract', () => {
       assert.equal(response.result.isError, undefined, JSON.stringify(response));
       assert.equal(response.result.content[0].text, content);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -150,7 +164,7 @@ describe('AIFHub MCP extension contract', () => {
       assert.equal(runnerOptions.env.PATH, safePath);
       assert.equal(runnerOptions.env.SECRET_VALUE, undefined);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -218,7 +232,7 @@ describe('AIFHub MCP extension contract', () => {
       const crafted = await scopedCall('context_dedup_purge', { all: true });
       assert.equal(crafted.result.isError, true);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -281,48 +295,45 @@ describe('AIFHub MCP extension contract', () => {
       assert.equal(statusPayload.observedBytes, statusPayload.servedBytes + statusPayload.savedBytes);
       assert.match(first.result.content[1].text, /context-dedup-sqz-external-tool/);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
-  it('serves full MCP content when SQZ fails without exposing raw stderr', async () => {
+  it('serves full MCP content when SQZ fails without exposing raw stderr', async t => {
     const { handleMcpMessage } = await import('../scripts/aifhub-mcp-server.mjs');
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-sqz-fail-'));
+    t.after(() => removeMcpFixture(rootDir));
 
-    try {
-      await mkdir(path.join(rootDir, '.ai-factory'), { recursive: true });
-      await writeFile(
-        path.join(rootDir, '.ai-factory', 'config.yaml'),
-        'aifhub:\n  contextDedup:\n    mode: sqz\n    minBytes: 1\n',
-        'utf8'
-      );
-      const content = 'full content must survive provider failure\n';
-      await writeFile(path.join(rootDir, 'notes.md'), content, 'utf8');
+    await mkdir(path.join(rootDir, '.ai-factory'), { recursive: true });
+    await writeFile(
+      path.join(rootDir, '.ai-factory', 'config.yaml'),
+      'aifhub:\n  contextDedup:\n    mode: sqz\n    minBytes: 1\n',
+      'utf8'
+    );
+    const content = 'full content must survive provider failure\n';
+    await writeFile(path.join(rootDir, 'notes.md'), content, 'utf8');
 
-      const response = await handleMcpMessage(
-        {
-          jsonrpc: '2.0',
-          id: 8,
-          method: 'tools/call',
-          params: { name: 'read_file_deduplicated', arguments: { path: 'notes.md' } }
-        },
-        {
-          cwd: rootDir,
-          mcpSessionId: 'mcp-sqz-failure',
-          sqzRunner: async () => ({
-            ok: false,
-            code: 'spawn-error',
-            stderr: 'OPENAI_API_KEY=must-not-leak C:\\private\\sqz.exe'
-          })
-        }
-      );
+    const response = await handleMcpMessage(
+      {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'tools/call',
+        params: { name: 'read_file_deduplicated', arguments: { path: 'notes.md' } }
+      },
+      {
+        cwd: rootDir,
+        mcpSessionId: 'mcp-sqz-failure',
+        sqzRunner: async () => ({
+          ok: false,
+          code: 'spawn-error',
+          stderr: 'OPENAI_API_KEY=must-not-leak C:\\private\\sqz.exe'
+        })
+      }
+    );
 
-      assert.equal(response.result.content[0].text, content);
-      assert.match(response.result.content[1].text, /context-dedup-sqz-unavailable/);
-      assert.doesNotMatch(JSON.stringify(response), /must-not-leak|C:\\\\private/);
-    } finally {
-      await rm(rootDir, { recursive: true, force: true });
-    }
+    assert.equal(response.result.content[0].text, content);
+    assert.match(response.result.content[1].text, /context-dedup-sqz-unavailable/);
+    assert.doesNotMatch(JSON.stringify(response), /must-not-leak|C:\\\\private/);
   });
 
   it('redacts POSIX paths from MCP diagnostics', async () => {
@@ -357,7 +368,7 @@ describe('AIFHub MCP extension contract', () => {
       assert.match(response.result.content[1].text, /<project-path>/);
       assert.doesNotMatch(JSON.stringify(response), /\/home\/user|\/opt\/sqz/);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -399,7 +410,7 @@ describe('AIFHub MCP extension contract', () => {
       assert.match(bounded.result.content[0].text, /1 MiB/);
       assert.doesNotMatch(bounded.result.content[0].text, /xxxxx/);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -434,7 +445,7 @@ describe('AIFHub MCP extension contract', () => {
       );
       assert.equal(response.result.content[0].text, expected);
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -485,7 +496,7 @@ describe('AIFHub MCP extension contract', () => {
       }
       assert.equal(calls.length, 2, 'mutating phases must never reach the provider runner');
     } finally {
-      await rm(rootDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
     }
   });
 
@@ -525,7 +536,7 @@ describe('MCP security boundaries', () => {
   it('refuses credential-bearing project files without serving their bytes', async t => {
     const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-sensitive-'));
-    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    t.after(() => removeMcpFixture(rootDir));
     const marker = randomUUID();
     await mkdir(path.join(rootDir, '.ai-factory'), { recursive: true });
     await writeFile(path.join(rootDir, '.ai-factory', 'config.yaml'),
@@ -553,8 +564,8 @@ describe('MCP security boundaries', () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-test-root-'));
     const outside = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-test-outside-'));
     t.after(async () => {
-      await rm(rootDir, { recursive: true, force: true });
-      await rm(outside, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
+      await removeMcpFixture(outside);
     });
     await mkdir(path.join(rootDir, 'skill', 'scripts'), { recursive: true });
     await mkdir(path.join(outside, 'scripts'), { recursive: true });
@@ -599,7 +610,7 @@ describe('MCP security boundaries', () => {
   it('caps and redacts model-visible child process output', async t => {
     const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-output-'));
-    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    t.after(() => removeMcpFixture(rootDir));
     await mkdir(path.join(rootDir, 'skill', 'scripts'), { recursive: true });
     await writeFile(
       path.join(rootDir, 'skill', 'scripts', 'test.mjs'),
@@ -638,8 +649,8 @@ describe('MCP security boundaries', () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-skills-'));
     const toolsDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-tools-'));
     t.after(async () => {
-      await rm(rootDir, { recursive: true, force: true });
-      await rm(toolsDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
+      await removeMcpFixture(toolsDir);
     });
     const projectBin = path.join(rootDir, 'bin');
     await mkdir(projectBin, { recursive: true });
@@ -681,8 +692,8 @@ describe('MCP security boundaries', () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-comspec-root-'));
     const toolsDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-comspec-tools-'));
     t.after(async () => {
-      await rm(rootDir, { recursive: true, force: true });
-      await rm(toolsDir, { recursive: true, force: true });
+      await removeMcpFixture(rootDir);
+      await removeMcpFixture(toolsDir);
     });
     await writeFile(path.join(toolsDir, 'skills.cmd'), ['@echo off', 'exit /b 0', ''].join(String.fromCharCode(10)));
     const projectComspec = path.join(rootDir, 'cmd.exe');
@@ -716,7 +727,7 @@ describe('MCP read delivery', () => {
   it('preserves protected fixture bytes without consulting SQZ and isolates recipient output', async t => {
     const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
     const fixture = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-protection-'));
-    t.after(() => rm(fixture, { recursive: true, force: true }));
+    t.after(() => removeMcpFixture(fixture));
     const marker = randomUUID();
     const original = Buffer.from('Проверка Δ\r\n' + marker + ' sample'.repeat(65) + '\r\n');
     const roots = [path.join(fixture, 'first'), path.join(fixture, 'second')];
@@ -767,7 +778,7 @@ describe('MCP read delivery', () => {
   it('keeps a read self-contained for callers without a bound recipient', async t => {
     const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
     const root = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-reader-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    t.after(() => removeMcpFixture(root));
     await mkdir(path.join(root, '.ai-factory'));
     await writeFile(path.join(root, '.ai-factory', 'config.yaml'),
       'aifhub:\n  contextDedup:\n    mode: aifhub\n    minBytes: 1\n');
@@ -785,7 +796,7 @@ describe('MCP read delivery', () => {
   it('delivers the revised file and forced original within a bound SQZ session', async t => {
     const { handleMcpMessage } = await import('./aifhub-mcp-server.mjs');
     const root = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-revision-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    t.after(() => removeMcpFixture(root));
     await mkdir(path.join(root, '.ai-factory'));
     await writeFile(path.join(root, '.ai-factory', 'config.yaml'),
       'aifhub:\n  contextDedup:\n    mode: sqz\n    minBytes: 1\n');
@@ -811,4 +822,38 @@ describe('MCP read delivery', () => {
     assert.equal(await read({ force: true }), 'interval 32 ms' + padding);
     assert.equal(starts, 1);
   });
+});
+
+it('PR326-3 MCP deadline releases the queue even when the child never closes', { timeout: 5000 }, async t => {
+  const { startMcpServer } = await import('./aifhub-mcp-server.mjs');
+  const { createNoShellProcessRunner } = await import('./no-shell-process.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aifhub-mcp-deadline-'));
+  t.after(() => removeMcpFixture(root));
+  await mkdir(path.join(root, 'skill', 'scripts'), { recursive: true });
+  await writeFile(path.join(root, 'skill', 'scripts', 'test.mjs'), '// benign fixture\n');
+  const replies = [], signals = [];
+  let lateCallback;
+  const processRunner = createNoShellProcessRunner({ execFileImpl(command, args, options, done) {
+    lateCallback = done;
+    return { exitCode: null, signalCode: null, killed: true, kill: signal => signals.push(signal) };
+  } });
+  const messages = [
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+      name: 'run_skill_tests', arguments: { skillPath: 'skill', confirm: true }
+    } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' }
+  ];
+  await startMcpServer({
+    input: Readable.from(messages.map(m => JSON.stringify(m) + '\n')),
+    output: { write: chunk => replies.push(JSON.parse(chunk)) },
+    projectRoot: root, processRunner, commandTimeoutMs: 20
+  });
+  const result = JSON.parse(replies[0].result.content[0].text);
+  assert.equal(result.exitCode, null);
+  assert.match(result.stderr, /timed out/);
+  assert.deepEqual(signals, ['SIGKILL']);
+  assert.ok(replies[1].result.tools.length > 0);
+  lateCallback(null, Buffer.from('late'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(replies.map(r => r.id), [1, 2]);
 });

@@ -10,6 +10,12 @@ import { QA_LIMITS, sorted, within, withinCi, jsonValue } from './qa-manifest-st
 import { hypothesisStoragePaths } from './hypothesis-storage-paths.mjs';
 
 const exec = promisify(execFile);
+
+// Trust receipts are local runtime state, regardless of which change wrote them.
+function workspaceTrustNamespace(p) {
+  return within(p, '.ai-factory/state/workspace-trust')
+    || /^\.ai-factory\/state\/[a-z0-9][a-z0-9._-]{0,239}\/workspace-trust(?:\/|$)/.test(p);
+}
 // Stage-2 telemetry (#270): caller-supplied accumulator for measured operation
 // durations. Telemetry never enters the returned snapshot/fingerprint material —
 // digests and custody equality stay content-only (contract R2).
@@ -138,12 +144,7 @@ async function observeQaSnapshotInner(store, payload, options = {}) {
   // predicate is literal and not parameterized by payload.target.id; the
   // writer refuses custom state roots and is git-guarded pre-write.
   const decisionCorrectionsNamespace = p => within(p, '.ai-factory/state/decision-corrections');
-  // Closed runtime namespaces (#324): opt-in redacted WorkspaceTrustGate
-  // consumption receipts live either under the change state tree or the
-  // project-scoped workspace-trust root and never enter QA snapshot inputs.
-  const workspaceTrustTargetNamespace = p => within(p, `.ai-factory/state/${payload.target.id}/workspace-trust`);
-  const workspaceTrustProjectNamespace = p => within(p, '.ai-factory/state/workspace-trust');
-  const closedNamespace = p => hypothesisNamespace(p) || compositionsNamespace(p) || readabilityNamespace(p) || requirementLintNamespace(p) || claimEvidenceNamespace(p) || traceLinkSuggestionsNamespace(p) || contextSelectionOverlayNamespace(p) || decisionCorrectionsNamespace(p) || workspaceTrustTargetNamespace(p) || workspaceTrustProjectNamespace(p);
+  const closedNamespace = p => hypothesisNamespace(p) || compositionsNamespace(p) || readabilityNamespace(p) || requirementLintNamespace(p) || claimEvidenceNamespace(p) || traceLinkSuggestionsNamespace(p) || contextSelectionOverlayNamespace(p) || decisionCorrectionsNamespace(p) || workspaceTrustNamespace(p);
   // Declared roots inside a closed runtime namespace fail closed on the
   // provider path too: without this check an injected provider whose scope
   // covers a closed namespace would silently hide that scope's own content
@@ -267,9 +268,7 @@ async function filesystemSnapshot(store, payload, options, hypothesisNamespace) 
     // Closed runtime namespace (#285): constant store namespace shared by the
     // whole aifhub-decision-corrections command, not owned by one QA target.
     || within(p, '.ai-factory/state/decision-corrections')
-    // Closed runtime namespaces (#324): WorkspaceTrustGate consumption receipts.
-    || within(p, `.ai-factory/state/${payload.target.id}/workspace-trust`)
-    || within(p, '.ai-factory/state/workspace-trust');
+    || workspaceTrustNamespace(p);
   const visible = (await git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
   // Closed namespaces are excluded before the catalog limits: a flood of
   // gitignored paths under compositions/ must not fail the snapshot when the

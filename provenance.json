@@ -1,6 +1,6 @@
 {
   "version": "1.8.3",
-  "released_at": "2026-12-27T07:46:05.070Z",
+  "released_at": "2026-12-28T09:12:38.288Z",
   "files": [
     {
       "path": "scripts/workflow-state-store.mjs",
@@ -20,15 +20,15 @@
     },
     {
       "path": "scripts/isolated-execution.mjs",
-      "sha256": "f2c427f97cf419fdf81e47755c2968063e57308511762c884fa5c643553b6a56"
+      "sha256": "e08a95beeccc2148a524bc1c3579c4d96e3c413736156a3e24d16f4e6e6db8ae"
     },
     {
       "path": "scripts/host-delivery.mjs",
-      "sha256": "522a3853b793fcf752969919613b8eb9cfa3f7dd412d22db27da4d80274bb43a"
+      "sha256": "8f3a45dc4a202e40356ac8ac1ff6a7b5b75edd29ecdef395daa598e7c3058e7f"
     },
     {
       "path": "scripts/host-delivery-store.mjs",
-      "sha256": "5ad8d24c9bbcae46780f7934273c8d33c0edad90d85157ff99876a454a5e5251"
+      "sha256": "3f9e0cd5fb8ed61d9efa33609d4576700354b44bc45c25989f6da951c165e996"
     },
     {
       "path": "scripts/no-shell-process.mjs",
