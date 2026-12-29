@@ -20,13 +20,12 @@ A /aif-done invocation, integrated-finalization request, or compact evolution pr
 
 Before resolving evidence selectors, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
 
 ### OpenSpec-native evidence
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-evolve` may use the active OpenSpec change and derived/runtime evidence as input.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-evolve` may use the active OpenSpec change and derived/runtime evidence as input.
 
 Accepted OpenSpec-native selectors:
 

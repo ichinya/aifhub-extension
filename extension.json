@@ -281,6 +281,11 @@
       "file": "./injections/core/aif-review-context-providers.md"
     },
     {
+      "target": "aif-security-checklist",
+      "position": "prepend",
+      "file": "./injections/core/aif-security-checklist-gate.md"
+    },
+    {
       "target": "aif-roadmap",
       "position": "prepend",
       "file": "./injections/core/aif-roadmap-maturity-audit.md"

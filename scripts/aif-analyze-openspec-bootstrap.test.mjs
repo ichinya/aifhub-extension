@@ -255,7 +255,7 @@ describe('aif-analyze OpenSpec-native bootstrap contract', () => {
       'If `.ai-factory/config.yaml` is missing and no artifact protocol was explicitly requested, ask one artifact protocol question before writing config or creating mode-specific directories.',
       '`openspec: false`',
       '`OpenSpec-native`',
-      'Codex Default mode: ask a short plain-text artifact protocol question; do not use `question(...)`, `questionnaire(...)`, or `request_user_input`.',
+      'Codex Default mode: ask the artifact protocol question through an available host question tool or in plain text. Never use the Plan-only `request_user_input`.',
       'Codex Plan mode: use one `request_user_input` question only when the user already switched the session into Plan mode.',
       'Autonomous / subagent mode: do not ask; choose legacy `ai-factory` mode by default and report OpenSpec-native mode as an open question/blocker.',
       'Keep localization answers as pending config values until bootstrap mode is resolved.'
@@ -591,20 +591,17 @@ describe('aif-analyze OpenSpec-native bootstrap contract', () => {
       '$aif-verify',
       '$aif-*',
       'slash-command runtimes',
-      '/aif-explore',
-      '/aif-plan full',
-      '/aif-verify',
-      '/aif-*',
+      'slash-command runtimes use the literal slash prefix `/`',
       'runtime-specific plan command',
       'selected runtime invocation for `aif-architecture` and `aif-roadmap`',
       'suggest the selected runtime invocation for `aif` first',
       'suggest or initiate the selected runtime invocation for `aif-architecture`',
       'suggest or initiate the selected runtime invocation for `aif-roadmap`',
       'core `aif`',
-      'suggests the selected runtime invocation (`$aif` for `codex-app`, `/aif` for slash-command runtimes) if missing',
+      'suggests the selected runtime invocation (`$aif` for `codex-app`, prefix `/` joined to `aif` for slash-command runtimes) if missing',
       'Canonical workflow entries are runtime-specific',
       'codex-app: `$aif-explore`, `$aif-plan full`, `$aif-improve`, `$aif-implement`, `$aif-verify`, `$aif-fix`',
-      'slash-command runtimes: `/aif-explore`, `/aif-plan full`, `/aif-improve`, `/aif-implement`, `/aif-verify`, `/aif-fix`',
+      'slash-command runtimes: prefix each command above with `/` in place of `$`, keeping the skill name and arguments unchanged',
       'using the selected runtime invocation style'
     ]) {
       assertIncludes(combined, expected, 'aif-analyze language/runtime policy');

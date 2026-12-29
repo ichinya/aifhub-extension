@@ -3,7 +3,7 @@ name: aif-done
 description: Finalize a verified OpenSpec-native change or legacy AI Factory-only plan, prepare commit/PR summaries, and drive evidence-backed follow-ups.
 argument-hint: "[change-id|plan-id] [--skip-specs] [--record-dirty-state]"
 allowed-tools: Read Write Edit Glob Grep Bash(ai-factory aifhub-done-finalizer *) Bash(ai-factory aifhub-done-readiness *) Bash(ai-factory aifhub-write-gate-evidence *) Bash(ai-factory aifhub-providers *) Bash(git status *) Bash(git branch --show-current) Bash(git diff *) Bash(git log *) Bash(git ls-files *) Bash(git rev-parse *) Bash(gh --version)
-version: 1.5.0
+version: 1.5.1
 author: ichi
 ---
 
@@ -18,8 +18,7 @@ This skill does not duplicate `/aif-verify` — it runs **after** a passing veri
 Resolve mode from `.ai-factory/config.yaml`:
 
 - Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
-- Use OpenSpec-native mode when `aifhub.tools.openspec: true`.
-- Use Legacy AI Factory-only mode otherwise.
+- Use the effective mode from `skills/shared/TOOLS.md`. A valid explicit mapping wins. Only when the entire tools mapping is absent can legacy `artifactProtocol` select OpenSpec-native mode. Missing configuration selects Legacy AI Factory-only mode. Stop on invalid switches.
 
 For either artifact protocol, only after classification permits non-ultra finalization, required references are read, and one safe change/plan ID is selected, run `ai-factory aifhub-providers done --change <id> --write --json`. Providers run only when their `aifhub.tools` switch is true; false or an omitted tool means a no-op. Enabled providers default to `policy: required`. A required provider blocker prevents finalization; optional provider failures require degraded notes. Provider failures are distinct from code/test failures. HLV validation may execute its project-configured gates; never run initialization, update, sync, or doctor `--fix`. Preserve HLV/OpenSpec/Lekalo canonical artifacts and keep provider summaries under `.ai-factory/qa/<id>/providers/`. OpenSpec readiness independently verifies current provider evidence before archive.
 
@@ -32,7 +31,7 @@ Before any non-ultra provider run, evidence check, finalization, governance foll
 
 Before resolving an active change, reading policy/QA/canonical artifacts, checking readiness, archiving, writing evidence, updating the managed roadmap block or drafting output, read `skills/aif-done/references/openspec-finalization.md` and the shared finalization contract.
 Use only `ai-factory aifhub-done-finalizer --change <change-id> --json` after PASS/PASS-with-notes and current policy-accepted evidence. The finalizer always runs readiness before archive; refuse unverified changes and show exact `suggested_next.command` and `suggested_next.reason` on blockers.
-When required rules evidence is missing, stale, or invalid after completed verification, resolve it in this invocation if the rules audit and writer are available. Use `ai-factory aifhub-done-readiness --change <change-id> --no-write --json` to confirm that the only blocking check is `rules_gate`, and include `--record-dirty-state` only if already authorized. Use the scoped read-only audit and evidence write in `injections/core/aif-verify-plan-folder.md` under Required rules evidence. If the recorded result passes done policy, continue to the finalizer in the same invocation. Reuse the verified implementation evidence. If the audit, persistence or another readiness check blocks archive, report the actual blocker.
+When required rules evidence is missing, stale, or invalid after completed verification, resolve it in this invocation if the rules audit and writer are available. Use `ai-factory aifhub-done-readiness --change <change-id> --no-write --json` to confirm that the only blocking check is `rules_gate`, and include `--record-dirty-state` only if already authorized. Use the scoped read-only audit and evidence write in `injections/core/aif-verify-plan-folder.md` under Required rules evidence. If the recorded result passes done policy, rerun readiness and continue to the finalizer in the same invocation only after it passes. Never overwrite a current failure or a disallowed warning to clear a blocker. Reuse the verified implementation evidence. If the audit, persistence or another readiness check blocks archive, report the actual blocker.
 Support `--skip-specs` for docs/tooling only and `--record-dirty-state` for explicit dirty-state recording. Never bypass readiness, manually move changes, or mutate base specs. `/aif-verify` does not archive.
 
 ## Legacy AI Factory-only mode

@@ -16,8 +16,7 @@ Keep `/aif-explore` as a research-oriented command while making the extension aw
 
 Before resolving exploration inputs, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
 
 ### Research profile and AI Factory version gate
@@ -49,7 +48,7 @@ Bounded diagnostics may contain only `mode`, resolved version and version `sourc
 
 After resolving the artifact mode, research profile, and any ultra version gate, but before the full research run or any write, map the request as a dependency-aware **design tree**.
 
-When independent fact-finding or a material interface comparison needs separate attention, read [research delegation and design alternatives](../../skills/shared/RESEARCH-DESIGN.md). Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Before brief confirmation, use only its bounded fact-finding path; design comparisons and full research must stay within the confirmed research brief. The coordinating parent owns dispatch and synthesis; delegated workers return their findings without writing artifacts or opening another interview. Small lookups retain the direct read-only path.
+When independent fact-finding or a material interface comparison needs separate attention, read research delegation and design alternatives. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Before brief confirmation, use only its bounded fact-finding path; design comparisons and full research must stay within the confirmed research brief. The coordinating parent owns dispatch and synthesis; delegated workers return their findings without writing artifacts or opening another interview. Small lookups retain the direct read-only path.
 
 - Treat explicit decisions already present in the request or conversation as settled roots. Each unresolved user-owned decision is a node whose children are the decisions that depend on it.
 - The **frontier** is every unresolved decision whose prerequisites are settled. Ask the whole current frontier in one round, number each question, and include one concise recommended answer with its main rationale or tradeoff. Never ask a downstream question while one of its prerequisites remains open.
@@ -97,7 +96,7 @@ Pass-through diagnostics may contain only `asset`, `runtime`, `case`, bounded ga
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-explore` is research-oriented and must not create canonical OpenSpec change artifacts.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-explore` is research-oriented and must not create canonical OpenSpec change artifacts.
 
 Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
 
@@ -213,7 +212,7 @@ When running in Codex app/CLI:
 - The planning stage (`/aif-explore`, `/aif-plan full`, `/aif-improve`) should run in Codex Plan mode when structured clarifying questions are needed.
 - This skill may recommend Plan mode, but it does not attempt or promise to switch the Codex session mode. The user controls the mode.
 - In Codex Plan mode, use `request_user_input` only for 1-3 short questions.
-- In Codex Default mode, if a question is needed, ask it as plain text in the assistant message. Do not use `question(...)`, `questionnaire(...)`, or `request_user_input`.
+- In Codex Default mode, use an available host question tool if a question is needed. Otherwise ask in plain text. Never use the Plan-only `request_user_input` in Default mode.
 - If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions; do not fabricate unavailable tools or client actions.
 - In autonomous or subagent mode, do not ask interactive questions. Record assumptions and return blockers/open questions to the parent.
 - See `skills/shared/QUESTION-TOOL.md` for the full runtime question format mapping.

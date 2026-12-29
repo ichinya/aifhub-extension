@@ -17,7 +17,8 @@ OpenSpec-native mode runs verified installed-project finalization through `ai-fa
 - The installed finalizer must always run its extension-local `scripts/openspec-done-readiness.mjs` implementation module before archive and persist `.ai-factory/qa/<change-id>/done-readiness.json`; do not invoke that module as an installed-project command.
 - If verification has not run or verdict is `fail`, stop and suggest `/aif-verify` or `/aif-fix`.
 - If the verify gate result is missing, invalid, or `fail`, stop and suggest rerunning `/aif-verify <change-id>` or `/aif-fix <change-id>`.
-- If coverage, generated rules, or rules gate evidence is missing, invalid, stale, failed, or warning-only when policy does not allow the warning, stop on the readiness result and show its `suggested_next.command` and `suggested_next.reason` exactly. For rules gate blockers, the command may be the installed durable evidence writer, not `/aif-rules-check` alone.
+- After completed verification, use `ai-factory aifhub-done-readiness --change <change-id> --no-write --json` with only authorized flags. If the only blocking check is `rules_gate` because required evidence is absent, stale or invalid, follow the scoped read-only audit and writer procedure in the skill. Recheck readiness after saving policy-accepted evidence. Continue in this invocation only on success. Never force archive or replace a current failing or disallowed warning verdict.
+- If the audit or writer is unavailable, persistence fails, another check blocks, or a blocker remains, stop and show the actual blocker. For rules gate blockers, the command may be the installed durable evidence writer, not `/aif-rules-check` alone.
 - If readiness reports a blocking failure, refuse archive and show `suggested_next.command` and `suggested_next.reason` exactly.
 - Refuse unverified changes; do not accept `Code verification: PENDING` as final verification.
 - Dirty workspace state is blocking by default before archive. Inspect with `git status --short`; commit or stash unrelated changes, or rerun `ai-factory aifhub-done-finalizer --change <change-id> --record-dirty-state --json` to record dirty state in final QA evidence before archive.
@@ -97,4 +98,3 @@ After successful finalization:
 4. Do not create commits automatically.
 5. Do not create PRs automatically.
 6. `/aif-done` does not replace `/aif-commit`.
-

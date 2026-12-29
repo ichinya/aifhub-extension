@@ -195,6 +195,8 @@ The cumulative `2.16`/`2.17` behavior and `2.18.1` executable baseline remain su
 
 The full tag audit, ownership ledger, and reviewed no-ops are recorded in [OpenSpec Compatibility](docs/openspec-compatibility.md): upstream architecture refinements remain upstream-owned, generated-rules compilation is not duplicated, community-extension docs are not copied, and legacy custom fix-plan cleanup remains upstream-owned.
 
+Before updating AI Factory or switching extension sources, compare local skill files with the registered source and preserve custom files outside managed directories. An update can replace local edits. See [gate output and rule routing](docs/usage.md#aif-rules-check) for the installed workflow.
+
 AI Factory 2.13+ owns generic active plan `## Commit Plan` grouping in `/aif-commit`. AIFHub must not duplicate that grouping logic, and `/aif-commit` remains the only commit owner; `/aif-done` finalizes OpenSpec lifecycle evidence but does not create git commits.
 
 The AIFHub `aif-commit` injection is only a read-only roadmap/GitHub freshness overlay. In OpenSpec-native mode, if an active OpenSpec change is available, commit planning should use `openspec/changes/<change-id>/tasks.md` as the source that may contain `## Commit Plan`. If no active change/plan resolves, keep upstream staged-diff behavior.

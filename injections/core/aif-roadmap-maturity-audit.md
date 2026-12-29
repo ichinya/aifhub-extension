@@ -15,7 +15,7 @@ Treat `/aif-roadmap` as an evidence-based maturity audit for this extension work
 ### Required Context
 
 1. Read `.ai-factory/config.yaml` first.
-2. Read `.ai-factory/RULES.md` and `.ai-factory/rules/base.md` when present.
+2. Read the configured `paths.rules_file` and `rules.base` when present. Use `.ai-factory/RULES.md` and `.ai-factory/rules/base.md` only for absent keys.
 3. Read `.ai-factory/DESCRIPTION.md` and `.ai-factory/ARCHITECTURE.md` when present.
 4. Read the current `.ai-factory/ROADMAP.md` before editing it.
 5. Treat only explicit localization markers from `config.yaml` as saved memory for this skill.
@@ -23,7 +23,7 @@ Treat `/aif-roadmap` as an evidence-based maturity audit for this extension work
 
 ### OpenSpec-native evidence
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, roadmap audit may read OpenSpec-native evidence:
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), roadmap audit may read OpenSpec-native evidence:
 
 - `openspec/specs/**`
 - `openspec/changes/<change-id>/proposal.md`

@@ -29,7 +29,7 @@ Classify exactly one target class without filesystem discovery:
 
 ### OpenSpec-native mode
 
-Use this mode only when `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`.
+Use this section when the effective mode from `skills/shared/TOOLS.md` is OpenSpec (for example, `aifhub.tools.openspec: true`).
 
 #### Plan-mutating targets
 

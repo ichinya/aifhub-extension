@@ -696,8 +696,19 @@ async function inspectInjectionContracts(projectDir, manifest, flow) {
   } catch {
     assertContract(false, flow, 'installed-prompt-reference-unresolved');
   }
+  const skillsRoot = await consumerSkillsRoot(projectDir, flow);
+  for (const name of ['aif-mode', 'aif-analyze']) {
+    const source = await readFile(path.join(skillsRoot, name, 'SKILL.md'), 'utf8');
+    const documents = ['skills/shared/TOOLS.md'];
+    if (name === 'aif-mode') documents.push('docs/validation-providers.md');
+    for (const file of documents) {
+      const installed = `.ai-factory/extensions/${EXTENSION_NAME}/${file}`;
+      assertContract(source.includes(installed) && await exists(path.join(projectDir, installed)),
+        flow, 'installed-skill-document-unresolved', { target: name, file });
+    }
+  }
   for (const injection of manifest.injections ?? []) {
-    const skillPath = path.join(await consumerSkillsRoot(projectDir, flow), injection.target, 'SKILL.md');
+    const skillPath = path.join(skillsRoot, injection.target, 'SKILL.md');
     assertContract(await exists(skillPath), flow, 'missing-injection-target', { target: injection.target });
     const content = await readFile(skillPath, 'utf8');
     const markerPair = inspectManagedMarkerPair(content, injection, flow);
@@ -729,8 +740,7 @@ async function inspectInjectionContracts(projectDir, manifest, flow) {
 // Codex writes runtime invocations into skills and references. Derive the
 // expected installed copy from source only, so a partially rewritten file or
 // a changed wire command still fails the byte comparison.
-function codexBytes(bytes, toolchain, reference = false) {
-  if (!['v223', 'v224', 'v225'].includes(toolchain.key)) return bytes;
+function codexBytes(bytes, reference = false) {
   const source = bytes.toString('utf8');
   const invocation = /(^|[^A-Za-z0-9_.~\/}-])\/(aif(?:-[a-z0-9-]+)?)/g;
   const render = text => text.replace(invocation, (_, before, name) => before + '$' + name);
@@ -795,7 +805,7 @@ async function inspectPromptLanguageContract(projectDir, extension, toolchain, f
     readFile(sourcePolicyPath),
     readFile(configPath, 'utf8')
   ]);
-  assertInjectedUpstreamBytes(flow, 'upstream-review-bytes-changed', codexBytes(upstreamBytes, toolchain), installedBytes,
+  assertInjectedUpstreamBytes(flow, 'upstream-review-bytes-changed', codexBytes(upstreamBytes), installedBytes,
     `<!-- aif-ext:${EXTENSION_NAME}:${PROMPT_LANGUAGE_TARGET}:prepend:start -->`,
     `<!-- aif-ext:${EXTENSION_NAME}:${PROMPT_LANGUAGE_TARGET}:prepend:end -->`,
     { target: PROMPT_LANGUAGE_TARGET });
@@ -860,7 +870,7 @@ async function inspectExploreUpstreamContract(projectDir, extension, toolchain, 
     readFile(upstreamPath),
     readFile(installedPath)
   ]);
-  assertInjectedUpstreamBytes(flow, 'upstream-explore-bytes-changed', codexBytes(upstreamBytes, toolchain), installedBytes,
+  assertInjectedUpstreamBytes(flow, 'upstream-explore-bytes-changed', codexBytes(upstreamBytes), installedBytes,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-explore:prepend:start -->`,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-explore:prepend:end -->`,
     { upstreamVersion: toolchain.expectedVersion });
@@ -924,7 +934,7 @@ async function inspectImplementUpstreamContract(projectDir, extension, toolchain
     readFile(upstreamPath),
     readFile(installedPath)
   ]);
-  assertInjectedUpstreamBytes(flow, 'upstream-implement-bytes-changed', codexBytes(upstreamBytes, toolchain), installedBytes,
+  assertInjectedUpstreamBytes(flow, 'upstream-implement-bytes-changed', codexBytes(upstreamBytes), installedBytes,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-implement:prepend:start -->`,
     `<!-- aif-ext:${EXTENSION_NAME}:aif-implement:prepend:end -->`,
     { upstreamVersion: toolchain.expectedVersion });
@@ -978,7 +988,7 @@ async function inspectImplementUpstreamContract(projectDir, extension, toolchain
         path: sentinels.implementGateUpstreamPath
       });
       const installedGateBytes = await readFile(installedGatePath);
-      assertContract(installedGateBytes.equals(codexBytes(gateBytes, toolchain, true)), flow, 'installed-implement-gate-bytes-changed', {
+      assertContract(installedGateBytes.equals(codexBytes(gateBytes, true)), flow, 'installed-implement-gate-bytes-changed', {
         path: sentinels.implementGateUpstreamPath
       });
       installedGateDigest = sha256(installedGateBytes);
@@ -1082,13 +1092,14 @@ async function seedPreservationSentinels(projectDir, target) {
 
   const ledgerPath = path.join(projectDir, '.ai-factory.json');
   const ledger = await readJson(ledgerPath);
-  // AI Factory normalizes the JSON ledger on save. Exercise a supported
-  // project preference in the dispatch-capable releases, without spawning.
+  // Normalization drops unknown ledger keys. Exercise a supported preference
+  // on either side of the dispatch boundary without running an MCP server.
   if (['v223', 'v224', 'v225'].includes(target)) {
     ledger.dispatch = 'manual';
     ledger.phases = { plan: { agent: LEDGER_SENTINEL, timeoutMs: 42_000 } };
   } else {
-    ledger.consumerSmoke = { unknownKey: LEDGER_SENTINEL, nested: { preserve: true } };
+    const codex = findCodexAgent(ledger, 'global-update');
+    codex.mcp = { ...codex.mcp, playwright: true };
   }
   await writeJson(ledgerPath, ledger);
 
@@ -1161,7 +1172,11 @@ async function snapshotPreservationState(projectDir, flow) {
   return {
     configDigest: sha256(config),
     configSentinelPresent: config.includes(CONFIG_SENTINEL),
-    ledgerSentinel: { consumerSmoke: ledger.consumerSmoke, dispatch: ledger.dispatch, phases: ledger.phases },
+    ledgerSentinel: {
+      playwright: findCodexAgent(ledger, flow).mcp?.playwright,
+      dispatch: ledger.dispatch,
+      phases: ledger.phases
+    },
     customAgentDigest: sha256(customAgent),
     artifacts: await snapshotRelativeFiles(projectDir, ARTIFACT_PATHS),
     artifactShapes: await inspectRepresentativeArtifactShapes(projectDir, flow)
@@ -1585,6 +1600,7 @@ function applyFailure(result, error) {
   const failure = error instanceof SmokeFailure
     ? error
     : new SmokeFailure(SMOKE_STATUS.FAIL, 'internal', 'unexpected-smoke-error');
+  if (process.env.DEBUG_FIX) console.error('[FIX:R5-R6] consumer check failed', failure.flow, failure.code);
   result.status = failure.status;
   result.failure = {
     flow: failure.flow,
@@ -1662,11 +1678,13 @@ export async function runAiFactory218ConsumerSmoke({
       record,
       result
     };
+    if (process.env.DEBUG_FIX) console.error('[FIX:R5-R6] checking consumer', boundToolchains.target.key);
     result.flows.cleanInstall = await runCleanInstallFlow(context);
     const updates = await runUpdateFlows(context);
     result.flows.globalUpdate = updates.globalUpdate;
     result.flows.targetedUpdate = updates.targetedUpdate;
     result.status = SMOKE_STATUS.PASS;
+    if (process.env.DEBUG_FIX) console.error('[FIX:R5-R6] consumer checks passed', boundToolchains.target.key);
     return result;
   } catch (error) {
     return applyFailure(result, error);

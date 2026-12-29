@@ -35,6 +35,7 @@ In Legacy AI Factory-only mode, classify the normalized project-relative plan en
 
 For plan content, read only the canonical OpenSpec artifacts listed below. Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
 Before resolving a change, reading canonical tasks, reconciling requirements, selecting execution form, dispatching, editing, updating progress, or writing traces, **read** `injections/references/aif-implement/openspec-native.md` from the extension root. Every rule there is mandatory for the applicable action, including migration detection, source authority, execution admission, development cycle, generated rules, roadmap deferral, and output.
+When recording accepted progress, preserve the complete checkbox line including its requirement and evidence paths. Return missing coverage links to the planning owner. A checked box alone does not establish coverage.
 
 ### Legacy AI Factory-only mode
 

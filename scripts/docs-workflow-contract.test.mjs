@@ -1489,7 +1489,7 @@ describe('complete OpenSpec workflow documentation contract', () => {
 
     for (const expected of [
       'selected `codex-app` runtime uses `$aif-mode`',
-      'slash-command runtimes use `/aif-mode`',
+      'slash-command runtimes use the literal prefix `/` joined to `aif-mode`',
       'Read-only diagnostics',
       'ai-factory audit-artifacts openspec .ai-factory/qa .ai-factory/state --json',
       'optional',
@@ -1678,11 +1678,11 @@ describe('complete OpenSpec workflow documentation contract', () => {
     assertNotIncludes(contextPolicy, 'Files in that directory are safe to delete', 'docs/context-loading-policy.md broad cleanup wording');
 
     // Issue #199 adds an explicitly authorized config migration subcommand.
-    assertIncludes(canonicalSkill, 'version: "1.4.0"', 'skills/aif-mode/SKILL.md version');
+    assertIncludes(canonicalSkill, 'version: "1.4.1"', 'skills/aif-mode/SKILL.md version');
     assertIncludes(canonicalSkill, 'openspec-change-<safe-id>.md', 'skills/aif-mode/SKILL.md cleanup boundary');
     assertIncludes(canonicalSkill, 'normal bounded failure report', 'skills/aif-mode/SKILL.md failure-report exception');
     assertIncludes(canonicalSkill, 'selected `codex-app` runtime uses `$aif-mode`', 'skills/aif-mode/SKILL.md Codex invocation guidance');
-    assertIncludes(canonicalSkill, 'slash-command runtimes use `/aif-mode`', 'skills/aif-mode/SKILL.md slash-command guidance');
+    assertIncludes(canonicalSkill, 'slash-command runtimes use the literal prefix `/` joined to `aif-mode`', 'skills/aif-mode/SKILL.md slash-command guidance');
 
     assertIncludes(canonicalSafety, 'must never recurse', 'skills/aif-mode/references/SAFETY.md recursive boundary');
     assertIncludes(canonicalSafety, 'must not reduce the validated internal cleanup plan', 'skills/aif-mode/references/SAFETY.md public cap boundary');

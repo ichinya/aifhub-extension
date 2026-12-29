@@ -2,7 +2,7 @@ const UNSAFE_YAML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const LINE_FEED = String.fromCharCode(10);
 const CARRIAGE_RETURN = String.fromCharCode(13);
 
-export function parseSimpleYaml(raw, { onInvalid } = {}) {
+export function parseSimpleYaml(raw, { onInvalid, parseValue = parseScalar, mappingsOnly = false } = {}) {
   const root = {};
   const stack = [{ indent: -1, value: root, parent: null, key: null }];
   // Report the mapping path before lossy recovery. Existing readers still
@@ -25,6 +25,7 @@ export function parseSimpleYaml(raw, { onInvalid } = {}) {
 
     const listMatch = rawLine.match(/^([ \t]*)-[ \t]+(.+?)[ \t]*$/);
     if (listMatch) {
+      if (mappingsOnly) continue;
       const indent = listMatch[1].length;
       while (stack.length > 1 && indent <= stack.at(-1).indent) {
         stack.pop();
@@ -48,7 +49,8 @@ export function parseSimpleYaml(raw, { onInvalid } = {}) {
 
     const indent = match[1].length;
     const key = match[2];
-    const rawValue = match[3] ?? '';
+    // A comment after a mapping key does not turn its children into siblings.
+    const rawValue = stripYamlInlineComment(match[3] ?? '').trim();
 
     if (UNSAFE_YAML_KEYS.has(key)) {
       invalid(indent, key);
@@ -73,7 +75,7 @@ export function parseSimpleYaml(raw, { onInvalid } = {}) {
       parent[key] = {};
       stack.push({ indent, value: parent[key], parent, key });
     } else {
-      parent[key] = parseScalar(rawValue, onInvalid && (() => invalid(indent, key)));
+      parent[key] = parseValue(rawValue, onInvalid && (() => invalid(indent, key)));
     }
   }
 
@@ -94,7 +96,7 @@ function parseScalar(rawValue, onInvalid) {
   return value;
 }
 
-function stripYamlInlineComment(value) {
+export function stripYamlInlineComment(value) {
   let quote = null;
   for (let index = 0; index < String(value).length; index += 1) {
     const character = value[index];

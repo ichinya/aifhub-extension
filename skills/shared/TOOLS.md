@@ -10,6 +10,8 @@ aifhub:
     lekalo: false
 ```
 
+Resolve the effective mode once, before target discovery, legacy plan checks or writes. An explicit `aifhub.tools` mapping wins, including `tools: {}`. Within it only `openspec: true` selects OpenSpec. False or omission selects AI Factory-only. Only when the entire mapping is absent does `aifhub.artifactProtocol: openspec` select OpenSpec. Missing config defaults to AI Factory-only outside first bootstrap. Invalid switches (including quoted booleans) stop resolution. A supplied file path never switches modes.
+
 Each switch is an independent, unquoted boolean. Omitted tools default to false. Use `ai-factory aifhub-mode status --json` for the resolved tools and artifact paths. Malformed switches block the workflow; installed binaries or existing directories never enable a tool.
 
 | OpenSpec | HLV | Active artifacts |
@@ -31,4 +33,19 @@ When neither HLV marker exists, initialization invokes the installed HLV 1.1.0 `
 
 With `openspec: false`, do not create, select, validate, compile, or archive OpenSpec artifacts. With `hlv: false` or `lekalo: false`, do not invoke that provider or create new provider evidence. Disabling a tool preserves existing canonical files and evidence. Never remove or convert files merely because a boolean changed. Explicit migration/export remains a separate operation.
 
-The `aifhub.tools` mapping takes precedence over the legacy `aifhub.artifactProtocol` and unpublished per-provider `enable` flags. If the entire tools mapping is absent, read the legacy settings for compatibility. New and updated configurations use the boolean mapping. `/aif-mode openspec` and `/aif-mode ai-factory` set only `tools.openspec` to true or false, preserve HLV/Lekalo choices, and reconcile the selected paths. Advanced OpenSpec settings remain under `aifhub.openspec`; provider limits and required/optional policy remain under `aifhub.providers`.
+Legacy per-provider `enable` flags do not turn tools on. New and updated configurations use the boolean mapping. `/aif-mode openspec` and `/aif-mode ai-factory` set only `tools.openspec` to true or false, preserve HLV/Lekalo choices, and reconcile the selected paths. Advanced OpenSpec settings remain under `aifhub.openspec`; provider limits and required/optional policy remain under `aifhub.providers`.
+
+## Machine output for AIFHub gates
+
+Keep upstream audit criteria and read-only boundaries. The following JSON rules take precedence over conflicting upstream examples, including linked report templates. They apply whenever a final `aif-gate-result` is requested. Exact handoffs and list-only responses stay unchanged.
+
+- Preserve the actual gate, status, blockers, provenance and affected files. Only `fail` is blocking. Keep the validation failure reason in the blocker summary even if no command is appropriate.
+- For `pass`, set `suggested_next` to JSON `null`. Put forward steps such as commit or finalization only in prose.
+- For `warn` or `fail`, use JSON `null` if no supported remediation applies. Otherwise supply both a nonempty `reason` and a nonempty `command` from the row below. Use the literal slash prefix even if the client renders interactive commands with a dollar sign. Never encode a null command inside an object.
+
+| Gate | Permitted remediation commands |
+| --- | --- |
+| verify | `/aif-fix`, `/aif-verify` |
+| review | `/aif-fix`, `/aif-review` |
+| security | `/aif-fix`, `/aif-security-checklist` |
+| rules | `/aif-rules`, `/aif-rules-check`, `/aif-fix`, `/aif-mode` |

@@ -13,7 +13,7 @@ Different agents use different interaction tools:
 
 For Codex planning and refinement flows, prompts may recommend Plan mode, but they cannot switch the client mode automatically.
 
-If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions. Do not fabricate unavailable tools or client actions; when a planning mode or question tool is unavailable, ask plain text or record assumptions according to the runtime.
+Use a planning-mode form only when the runtime exposes it in the current mode. An independent host question tool may be available outside that mode. With neither capability, use plain text or record assumptions according to the runtime.
 
 If you are writing or updating a skill, pick the format that matches the runtime instead of copying examples from another agent.
 
@@ -29,7 +29,7 @@ Before constructing a runtime-specific structured question or editing question e
 
 ## Codex
 
-Use `request_user_input` only after the user has already switched to Plan mode; prompts cannot switch the client mode. Ask 1-3 short questions, header at most 12 characters, stable snake_case id, 2-3 mutually exclusive options, recommended first with `(Recommended)`; do not add Other. In Default mode use the actually available async question capability if exposed, otherwise plain text. Actual runtime tool restrictions win over historical examples.
+Use `request_user_input` only after the user has already switched to Plan mode; prompts cannot switch the client mode. Ask 1-3 short questions, header at most 12 characters, stable snake_case id, 2-3 mutually exclusive options, recommended first with `(Recommended)`; do not add Other. In Default mode use the host question tool when exposed, otherwise plain text. Actual runtime tool restrictions win over historical examples.
 
 ## Claude Code / Kilo CLI / OpenCode
 

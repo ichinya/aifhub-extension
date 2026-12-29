@@ -23,6 +23,7 @@ import {
 import {
   createGateResult,
   getLatestGateResult,
+  isLegacySuggestedNextOnPassReceipt,
   renderGateResultBlock
 } from './aif-gate-result.mjs';
 import {
@@ -332,6 +333,59 @@ export async function writeVerificationEvidence(changeId, evidence, options = {}
     gateResult,
     warnings: [],
     errors: []
+  };
+}
+
+// A fresh CLI validation cannot replace the evidence saved by /aif-verify.
+export function assessDoneVerification(changeId, evidence) {
+  function fail(code, message) {
+    if (process.env.DEBUG_FIX) console.error('[FIX:R3] stored verification blocked', code);
+    return { status: 'fail', code, message };
+  }
+
+  if (!evidence?.verify?.exists) {
+    return fail('verification-evidence-missing', `Run /aif-verify ${changeId} before /aif-done.`);
+  }
+  if (evidence.changeId != null && evidence.changeId !== changeId) {
+    return fail('verification-ambiguous', 'Verification evidence belongs to a different change.');
+  }
+  if (evidence.errors?.length) {
+    return fail('verification-not-passed', evidence.errors[0]?.message ?? 'Verification evidence contains errors.');
+  }
+  if (evidence.validation == null) {
+    return fail('verification-ambiguous', 'Missing saved OpenSpec validation. Rerun /aif-verify before finalizing.');
+  }
+  if (evidence.validation.ok !== true) {
+    return fail('verification-not-passed', 'Saved OpenSpec validation did not pass.');
+  }
+
+  const content = evidence.verify.content ?? '';
+  const gate = evidence.gateResult ?? getLatestGateResult(content, { gate: 'verify' });
+  if (!gate) {
+    return fail('verification-gate-missing', 'Verification evidence is missing the final aif-gate-result block for the verify gate.');
+  }
+  if (!gate.ok) {
+    if (isLegacySuggestedNextOnPassReceipt(gate)) {
+      return fail('verification-gate-legacy-suggested-next',
+        'Verification evidence contains a passing gate block with a non-null suggested_next written before or without following the null-on-pass contract; rerun /aif-verify once to rewrite the receipt.');
+    }
+    return fail('verification-gate-invalid', 'Verification evidence contains an invalid final aif-gate-result block for the verify gate.');
+  }
+  if (gate.result.status === 'fail') {
+    return fail('verification-gate-failed', 'The latest verify gate result failed.');
+  }
+  if (/\bCode verification:\s*(PENDING|BLOCKED)\b/i.test(content)) {
+    return fail('verification-ambiguous', 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.');
+  }
+  if (/\b(Verdict|Code verification|OpenSpec validation|\/aif-verify):\s*FAIL\b/i.test(content)) {
+    return fail('verification-not-passed', 'Refusing to archive because verification did not pass.');
+  }
+  const status = gate.result.status;
+  if (process.env.DEBUG_FIX) console.error('[FIX:R3] stored verification accepted', status);
+  return {
+    status,
+    code: status === 'warn' ? 'verification-gate-warn' : 'verification-gate-pass',
+    message: status === 'warn' ? 'The latest verify gate completed with warnings.' : 'The latest verify gate passed.'
   };
 }
 

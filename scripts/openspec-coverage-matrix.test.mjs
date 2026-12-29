@@ -551,3 +551,25 @@ describe('OpenSpec coverage matrix', () => {
     assert.ok(raw.sources.every((source) => /^[a-f0-9]{64}$/.test(source.sha256)));
   });
 });
+
+it('keeps the task-design example traceable without borrowing evidence from child bullets', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  await writeFixture(rootDir, '.ai-factory/state/add-oauth/implementation/run-001.md', '');
+  const design = await readFile(new URL('../skills/shared/TASK-DESIGN.md', import.meta.url), 'utf8');
+  const example = design.split(/\r?\n/).find(line => line.startsWith('- [ ] 1.1 ') && line.includes('OAuth login'));
+  assert.ok(example, 'missing traceable OpenSpec example');
+  const check = async text => {
+    await writeFixture(rootDir, 'openspec/changes/add-oauth/tasks.md', text);
+    return (await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth', policy: 'strict' })).requirements[0];
+  };
+  const nested = await check('- [ ] 1.1 Check behavior\n  - ' + example.slice(10));
+  assert.deepEqual(nested.tasks, []);
+  assert.notEqual(nested.status, 'covered');
+  assert.match(example, /src\/auth\/login\.ts.*tests\/auth\/login\.test\.ts/);
+  const result = await check(example);
+  assert.deepEqual(result.tasks, ['1.1']);
+  assert.ok(result.implementation_evidence.includes('src/auth/login.ts'));
+  assert.ok(result.test_evidence.includes('tests/auth/login.test.ts'));
+  assert.equal(result.status, 'covered');
+});

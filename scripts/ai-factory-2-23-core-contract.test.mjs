@@ -1,5 +1,6 @@
 // Offline checks for exact 2.23–2.25 packages. Older matrices retain their own pins.
 import { it } from 'node:test';
+import { writeGateEvidence } from './write-gate-evidence.mjs';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -107,16 +108,18 @@ async function verifyCore(t, upstream, version) {
     assert.equal(explore.split('Run the Research Coherence Gate, then the Bundle Integrity Gate').length - 1, 1);
   });
 
-  await t.test('Codex and Copilot compose AIFHub markers once and preserve rendered base', async t => {
+  await t.test('Codex, Claude and Copilot compose AIFHub markers once and preserve rendered base', async t => {
     const project = await create('shared');
     await fs.mkdir(path.join(project, '.agents'));
     const names = [...new Set(manifest.injections.map(i => i.target))];
-    assert.equal(names.length, 13);
-    const runtimes = [agent('codex', '.agents/skills', names), agent('copilot', '.github/skills', names)];
+    assert.equal(names.length, 14);
+    assert.ok(names.includes('aif-security-checklist'));
+    const runtimes = [agent('codex', '.agents/skills', names), agent('copilot', '.github/skills', names),
+      agent('claude', '.claude/skills', names)];
     const config = { version, agents: [runtimes[0],
-      agent('codex-app', '.agents/skills', names), runtimes[1]], extensions: [] };
+      agent('codex-app', '.agents/skills', names), runtimes[1], runtimes[2]], extensions: [] };
     const groups = await targets.resolveSkillTargets(project, config.agents, { select: false });
-    assert.equal(groups.length, 2);
+    assert.equal(groups.length, 3);
     assert.equal(groups.find(group => group.skillsDir === '.agents/skills').targets.length, 2);
     assert.equal(groups.find(group => group.skillsDir === '.github/skills').targets.length, 1);
     await ops.installSkillsForAllAgents(project, config.agents, names);
@@ -130,7 +133,7 @@ async function verifyCore(t, upstream, version) {
     }
     const extensionDir = path.join(project, '.ai-factory/extensions', manifest.name);
     await fs.mkdir(extensionDir, { recursive: true });
-    for (const relative of ['extension.json', 'skills', 'injections'])
+    for (const relative of ['extension.json', 'skills', 'injections', 'docs'])
       await fs.cp(path.join(repo, relative), path.join(extensionDir, relative), { recursive: true });
     config.extensions = [{ name: manifest.name, version: manifest.version, source: extensionDir, replacedSkills: [] }];
     assert.equal(manifest.replaces, undefined);
@@ -157,6 +160,24 @@ async function verifyCore(t, upstream, version) {
           assert.equal(text.split(start).length - 1, 1, label + ' start marker');
           assert.equal(text.split(end).length - 1, 1, label + ' end marker');
           const block = text.slice(text.indexOf(start), text.indexOf(end));
+          assert.doesNotMatch(block, /\]\(\.\.\//, label);
+          for (const [, ref] of block.matchAll(/\x60(\.ai-factory\/extensions\/aifhub-extension\/(?:skills|docs)\/[\w./-]+\.md)\x60/g)) {
+            assert.ok((await fs.stat(path.join(project, ref))).isFile(), label + ' ' + ref);
+          }
+          const gate = { 'aif-review': 'review', 'aif-verify': 'verify',
+            'aif-rules-check': 'rules', 'aif-security-checklist': 'security' }[target];
+          if (gate && pass === 0) {
+            const examples = [...block.matchAll(/`{3}aif-gate-result\s+([\s\S]*?)`{3}/g)];
+            assert.equal(examples.length, gate === 'review' ? 2 : 1, label);
+            for (const [markdown, body] of examples) {
+              const value = JSON.parse(body);
+              const changeId = 'installed-' + runtime.id + '-' + gate + '-' + value.status;
+              const saved = await writeGateEvidence({ rootDir: project, changeId, gate, markdown });
+              assert.ok(saved.ok, label + ' ' + JSON.stringify(saved.errors));
+              const output = await fs.readFile(path.join(project, '.ai-factory/qa', changeId, gate + '.md'), 'utf8');
+              assert.ok(output.includes(body.trim()), label);
+            }
+          }
           if (target === 'aif-implement') {
             assert.ok(block.includes('skills/shared/TOOLS.md') && block.includes('installed as `' + installedRoot + '/'), label);
           } else {

@@ -20,6 +20,8 @@ import {
   renderGateResultBlock
 } from './aif-gate-result.mjs';
 
+import { parseProjectConfig } from './aif-artifact-sync.mjs';
+
 const execFileAsync = promisify(execFile);
 const tempRoots = [];
 
@@ -34,6 +36,33 @@ async function writeFixture(rootDir, relativePath, content) {
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, content, 'utf8');
 }
+
+it('R2 keeps nested policy under commented mapping keys and preserves quoted hashes', async () => {
+  const rootDir = await createTempRoot();
+  const raw = [
+    'aifhub: # project settings',
+    '  tools:',
+    '    openspec: true',
+    '  openspec: # project defaults',
+    '    root: "specs # local" # custom path',
+    '    archiveOnDone: false',
+    '    requireCliForVerify: true',
+    '    requireRulesPassForVerify: true',
+    '    allowWarnOnDone: # per-gate',
+    '      coverage: true'
+  ].join('\n');
+  await writeFixture(rootDir, '.ai-factory/config.yaml', raw);
+  const config = parseProjectConfig(raw);
+  assert.equal(config.parsed.aifhub.openspec?.root, 'specs # local');
+  for (const policy of [await readOpenSpecPolicy({ rootDir }), resolveOpenSpecPolicy(config)]) {
+    assert.equal(policy.root, 'specs # local');
+    assert.equal(policy.archiveOnDone, false);
+    assert.equal(policy.requireCliForVerify, true);
+    assert.equal(policy.requireRulesPassForVerify, true);
+    assert.equal(policy.allowWarnOnDone.coverage, true);
+    assert.deepEqual(policy.diagnostics, []);
+  }
+});
 
 afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((rootDir) => rm(rootDir, {

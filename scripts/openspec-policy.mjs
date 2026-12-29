@@ -6,6 +6,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { getLatestGateResult } from './aif-gate-result.mjs';
+import { parseSimpleYaml as parseYaml, stripYamlInlineComment } from './simple-yaml.mjs';
 import { canonical } from './workflow-state-store.mjs';
 import { readBoundGateEvidence } from './qa-bound-evidence.mjs';
 
@@ -96,11 +97,14 @@ export async function readOpenSpecPolicy(options = {}) {
 
   try {
     const raw = await readFile(configPath, 'utf8');
-    return resolveOpenSpecPolicy(raw, {
-      ...options,
-      rootDir,
-      configPath
-    });
+    const policy = resolveOpenSpecPolicy(raw, { ...options, rootDir, configPath });
+    if (process.env.DEBUG_FIX) {
+      console.error('[FIX:R2] read OpenSpec policy', {
+        requireCliForVerify: policy.requireCliForVerify,
+        diagnostics: policy.diagnostics.map(item => item.code)
+      });
+    }
+    return policy;
   } catch (err) {
     if (err?.code === 'ENOENT') {
       return resolveOpenSpecPolicy('', {
@@ -111,6 +115,7 @@ export async function readOpenSpecPolicy(options = {}) {
       });
     }
 
+    if (process.env.DEBUG_FIX) console.error('[FIX:R2] cannot read OpenSpec policy', err?.code);
     const policy = defaultOpenSpecPolicy();
     return {
       ...policy,
@@ -492,7 +497,7 @@ function normalizeBooleanValue(key, value, fallback, diagnostics) {
   }
 
   if (typeof value === 'string') {
-    const normalized = stripInlineComment(value).trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const normalized = stripYamlInlineComment(value).trim().replace(/^["']|["']$/g, '').toLowerCase();
     if (normalized === 'true') {
       return true;
     }
@@ -551,43 +556,11 @@ function malformedDiagnostic(key, value, expected) {
 }
 
 function parseSimpleYaml(raw) {
-  const root = {};
-  const stack = [{ indent: -1, value: root }];
-
-  for (const rawLine of String(raw ?? '').split(/\r?\n/)) {
-    if (!rawLine.trim() || rawLine.trimStart().startsWith('#')) {
-      continue;
-    }
-
-    const match = rawLine.match(/^(\s*)([A-Za-z0-9_-]+):(?:\s*(.*?))?\s*$/);
-    if (!match) {
-      continue;
-    }
-
-    const indent = match[1].length;
-    const key = match[2];
-    const rawValue = match[3] ?? '';
-
-    while (stack.length > 1 && indent <= stack.at(-1).indent) {
-      stack.pop();
-    }
-
-    const parent = stack.at(-1).value;
-
-    if (rawValue.length === 0) {
-      parent[key] = {};
-      stack.push({ indent, value: parent[key] });
-    } else {
-      parent[key] = parseScalar(rawValue);
-    }
-  }
-
-  return root;
+  return parseYaml(raw, { mappingsOnly: true, parseValue: parseScalar });
 }
 
 function parseScalar(value) {
-  const trimmed = stripInlineComment(String(value)).trim();
-  const unquoted = trimmed.replace(/^["']|["']$/g, '');
+  const unquoted = value.replace(/^["']|["']$/g, '');
   const lower = unquoted.toLowerCase();
 
   if (lower === 'true') {
@@ -605,22 +578,13 @@ function parseScalar(value) {
   return unquoted;
 }
 
-function stripInlineComment(value) {
-  let quote = null;
-  const raw = String(value ?? '');
-
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index];
-    if ((char === '"' || char === "'") && (index === 0 || raw[index - 1] !== '\\')) {
-      quote = quote === char ? null : quote ?? char;
-      continue;
-    }
-    if (char === '#' && quote === null && (index === 0 || /\s/.test(raw[index - 1]))) {
-      return raw.slice(0, index);
-    }
-  }
-
-  return raw;
+export function archivePolicyError(policy) {
+  const disabled = policy?.actions?.archiveOnDone === false || policy?.archiveOnDone === false;
+  if (process.env.DEBUG_FIX) console.error('[FIX:R1] archiveOnDone', !disabled, disabled ? 'blocked' : 'allowed');
+  return disabled ? {
+    code: 'archive-disabled-by-policy',
+    message: 'Archive is disabled by aifhub.openspec.archiveOnDone. The change remains active.'
+  } : null;
 }
 
 function normalizeRulesGateEvidence(evidence, fallbackPath) {

@@ -564,6 +564,119 @@ function assertRepowiseOptionalContextGuidance(source, label) {
 }
 
 describe('OpenSpec-native prompt asset contract', () => {
+  it('resolves injected references from the installed extension, including nested mode guidance', async () => {
+    const { injections } = await loadManifest();
+    for (const file of [...injections.map(i => i.file), 'skills/aif-mode/references/MODES.md']) {
+      const source = await readFile(join(REPO_ROOT, file), 'utf8');
+      assert.doesNotMatch(source, /\]\(\.\.\//, file);
+      for (const [, ref] of source.matchAll(/\x60\.ai-factory\/extensions\/aifhub-extension\/((?:skills|docs)\/[\w./-]+\.md)\x60/g)) {
+        await readFile(join(REPO_ROOT, ref), 'utf8');
+      }
+    }
+  });
+
+  it('R12–R13 keeps effective gate examples valid even when clients rewrite upstream commands', async () => {
+    const { validateGateResult } = await import('./aif-gate-result.mjs');
+    const { injections } = await loadManifest();
+    for (const [target, gate, statuses] of [
+      ['aif-review', 'review', ['pass', 'fail']], ['aif-verify', 'verify', ['pass']],
+      ['aif-rules-check', 'rules', ['warn']], ['aif-security-checklist', 'security', ['warn']]
+    ]) {
+      const entry = injections.find(i => i.target === target);
+      assert.ok(entry, target);
+      const text = await readFile(join(REPO_ROOT, entry.file), 'utf8');
+      const examples = [...text.matchAll(/`{3}aif-gate-result\s+([\s\S]*?)`{3}/g)].map(m => JSON.parse(m[1]));
+      assert.deepEqual(examples.map(v => v.status), statuses, target);
+      for (const value of examples) {
+        assert.equal(value.gate, gate);
+        assert.equal(validateGateResult(value).ok, true, target);
+        if (value.status === 'fail') {
+          assert.equal(value.blocking, true);
+          assert.equal(value.blockers[0].id, 'review-validation-failed');
+          assert.ok(value.blockers[0].summary);
+        }
+        if (value.status === 'warn') {
+          assert.match(value.suggested_next.command, /^\/aif-/);
+          const invalid = { ...value.suggested_next, command: value.suggested_next.command.replace('/', '$') };
+          assert.equal(validateGateResult({ ...value, suggested_next: invalid }).ok, false);
+        } else {
+          assert.equal(value.suggested_next, null);
+        }
+      }
+    }
+  });
+
+  it('R14–R15 uses effective mode before paths and distinguishes rule loading from conflict resolution', async () => {
+    const { parseToolConfig } = await import('./tool-config.mjs');
+    const legacy = 'aifhub:\n  artifactProtocol: openspec\n';
+    for (const [suffix, expected] of [['', 'openspec'], ['  tools: {}', 'ai-factory'],
+      ['  tools:\n    openspec: false', 'ai-factory'], ['  tools:\n    openspec: true', 'openspec']]) {
+      assert.equal(parseToolConfig(legacy + suffix).mode, expected);
+    }
+    assert.throws(() => parseToolConfig(legacy + '  tools:\n    openspec: "true"'), /invalid_tool_switch/);
+    const { injections } = await loadManifest();
+    for (const { file, target } of injections) {
+      if (target === 'aif-security-checklist') continue;
+      const text = await readFile(join(REPO_ROOT, file), 'utf8');
+      assert.match(text, /effective mode|entire tools mapping is absent/i, target);
+      assert.doesNotMatch(text, /If the explicit scope .*use \*\*OpenSpec-native mode|If the config contains `aifhub.tools.openspec: true`/, target);
+    }
+    const rules = await readRepoFile('injections/core/aif-rules-check-openspec-generated-rules.md');
+    assert.match(rules, /rules\.<area>.*overrides.*rules\.base.*overrides.*paths\.rules_file/);
+    assert.match(await readRepoFile('skills/aif-analyze/SKILL.md'), /rules\.base.*only when the key is absent/);
+  });
+
+  it('R16–R19 distinguishes listing, repair, rule violations and recoverable finalization', async () => {
+    const core = name => readRepoFile('injections/core/' + name + '.md');
+    assert.match(await core('aif-fix-plan-folder'), /FIX_PLAN\.md.*[Oo]pen[Ss]pec/);
+    assert.match(await core('aif-improve-plan-folder'), /--list.*archive.*read-only/);
+    const rules = await core('aif-rules-check-openspec-generated-rules');
+    assert.doesNotMatch(rules, /When this gate fails or generated rules/);
+    assert.match(rules, /violation.*\/aif-fix/);
+    assert.match(rules, /ambiguous.*\/aif-rules/);
+    for (const file of ['SKILL.md', 'references/openspec-finalization.md', 'references/finalization-contract.md']) {
+      const text = await readFile(join(REPO_ROOT, 'skills/aif-done', file), 'utf8');
+      assert.match(text, /only blocking check is `rules_gate`/, file);
+    }
+  });
+
+  it('keeps Default mode questions capability-based in the client instructions and examples', async () => {
+    for (const file of [
+      'skills/shared/QUESTION-TOOL.md', 'skills/shared/references/question-tool/examples.md',
+      'skills/aif-analyze/SKILL.md', 'injections/core/aif-plan-plan-folder.md',
+      'injections/core/aif-improve-plan-folder.md', 'injections/core/aif-explore-plan-folder.md'
+    ]) {
+      const text = await readFile(join(REPO_ROOT, file), 'utf8');
+      const defaults = text.split(/\r?\n/).filter(line => /Codex Default mode[: ,]/.test(line));
+      assert.ok(defaults.some(line => /available|exposed/.test(line) && /plain[ -]text/.test(line)), file);
+      assert.doesNotMatch(text, /no form tool\. Ask|Default mode: ask plain text|continue with plain-text questions/, file);
+    }
+  });
+
+  it('keeps the mode and rule instructions aligned in both agent formats', async () => {
+    for (const [client, ext] of [['codex', 'toml'], ['claude', 'md']]) {
+      const readRole = name => readFile(join(REPO_ROOT, 'agent-files', client, 'aifhub-' + name + '.' + ext), 'utf8');
+      assert.match(await readRole('fresh-context-reviewer'), /entire tools mapping is absent.*artifactProtocol/);
+      assert.match(await readRole('rules-sidecar'), /rules\.<area> overrides rules\.base, which overrides paths\.rules_file/);
+      assert.match(await readRole('done-finalizer'), /only blocking check is rules_gate.*readiness recheck/);
+      assert.match(await readRole('review-sidecar'), /review-validation-failed.*blocking.*suggested_next to null/);
+    }
+  });
+
+  it('R6 resolves documents from the consumer root in both extension-owned setup skills', async () => {
+    for (const name of ['aif-mode', 'aif-analyze']) {
+      const source = await readRepoFile('skills/' + name + '/SKILL.md');
+      const documents = ['skills/shared/TOOLS.md'];
+      if (name === 'aif-mode') documents.push('docs/validation-providers.md');
+      for (const file of documents) {
+        await readRepoFile(file);
+        assertIncludes(source, '.ai-factory/extensions/aifhub-extension/' + file, name);
+      }
+      assertNotIncludes(source, '../shared/TOOLS.md', name);
+      assertNotIncludes(source, '../../docs/validation-providers.md', name);
+    }
+  });
+
   it('resolves shared tools from the installed extension for every injected target', async () => {
     const manifest = JSON.parse(await readRepoFile('extension.json'));
     await readRepoFile('skills/shared/TOOLS.md');
@@ -819,7 +932,8 @@ describe('OpenSpec-native prompt asset contract', () => {
 
     const manifest = await loadManifest();
     const injections = manifest.injections ?? [];
-    assert.equal(injections.length, 13, 'extension.json should declare the 13 active injection targets');
+    assert.equal(new Set(injections.map(i => i.target)).size, injections.length, 'one prepend per skill');
+    assert.equal(injections.length, 14, 'including the security result adapter');
 
     for (const injection of injections) {
       const relativePath = normalizeManifestPath(injection.file);

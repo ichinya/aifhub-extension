@@ -16,13 +16,13 @@ import {
   resolveActiveChange as defaultResolveActiveChange
 } from './active-change-resolver.mjs';
 import {
-  getLatestGateResult,
   isLegacySuggestedNextOnPassReceipt
 } from './aif-gate-result.mjs';
 import {
   collectGeneratedRules as defaultCollectGeneratedRules
 } from './openspec-execution-context.mjs';
 import {
+  assessDoneVerification,
   readLatestVerificationEvidence as defaultReadLatestVerificationEvidence
 } from './openspec-verification-context.mjs';
 import {
@@ -37,6 +37,7 @@ import {
   readOpenSpecCoverageMatrix as defaultReadOpenSpecCoverageMatrix
 } from './openspec-coverage-matrix.mjs';
 import {
+  archivePolicyError,
   readOpenSpecPolicy,
   readOpenSpecRulesGateEvidence as defaultReadOpenSpecRulesGateEvidence
 } from './openspec-policy.mjs';
@@ -113,6 +114,18 @@ export async function buildOpenSpecDoneReadiness(options = {}) {
   const policy = options.policy ?? await readOpenSpecPolicy({ ...options, rootDir });
   const checks = emptyChecks('pass');
   const diagnostics = [];
+  const archiveError = archivePolicyError(policy);
+  if (archiveError) {
+    recordCheck(checks, diagnostics, checkResult({
+      check: 'archive_policy',
+      level: 'fail',
+      ...archiveError,
+      suggestedNext: {
+        command: '/aif-mode status',
+        reason: 'review the archiveOnDone policy before finalizing this change'
+      }
+    }));
+  }
   const context = {
     resolver: createResolverSummary(resolved),
     paths: {
@@ -713,104 +726,30 @@ async function inspectVerifyGate(changeId, options) {
     rootDir: options.rootDir,
     qaPath: options.qaPath
   });
-  const verifyContent = evidence?.verify?.content ?? '';
-  const gate = evidence?.gateResult ?? getLatestGateResult(verifyContent, { gate: 'verify' });
-
-  if (!evidence?.verify?.exists) {
-    return checkResult({
-      check: 'verify_gate',
-      level: 'fail',
-      blocking: true,
-      code: 'verification-evidence-missing',
-      message: `Run /aif-verify ${changeId} before /aif-done.`,
-      path: evidence?.verify?.path,
-      value: evidence,
-      suggestedNext: {
-        command: `/aif-verify ${changeId}`,
-        reason: 'verification evidence is required before done finalization'
-      }
-    });
-  }
-
-  if (Array.isArray(evidence.errors) && evidence.errors.length > 0) {
-    return checkResult({
-      check: 'verify_gate',
-      level: 'fail',
-      blocking: true,
-      code: 'verification-not-passed',
-      message: evidence.errors[0]?.message ?? 'Verification evidence contains errors.',
-      path: evidence.verify.path,
-      value: evidence,
-      suggestedNext: {
-        command: `/aif-verify ${changeId}`,
-        reason: 'rerun verification after fixing verification evidence errors'
-      }
-    });
-  }
-
-  if (gate === null || gate === undefined) {
-    return verifyGateFailure(changeId, evidence, 'verification-gate-missing', 'Verification evidence is missing the final aif-gate-result block for the verify gate.');
-  }
-
-  if (!gate.ok) {
-    if (isLegacySuggestedNextOnPassReceipt(gate)) {
-      return verifyGateFailure(
-        changeId,
-        evidence,
-        'verification-gate-legacy-suggested-next',
-        'Verification evidence contains a passing gate block with a non-null suggested_next written before or without following the null-on-pass contract; rerun /aif-verify once to rewrite the receipt.',
-        'receipt predates or does not follow the null suggested_next on pass contract; a single /aif-verify rerun rewrites it'
-      );
-    }
-    return verifyGateFailure(changeId, evidence, 'verification-gate-invalid', 'Verification evidence contains an invalid final aif-gate-result block for the verify gate.');
-  }
-
-  if (gate.result.status === 'fail') {
-    return checkResult({
-      check: 'verify_gate',
-      level: 'fail',
-      blocking: true,
-      code: 'verification-gate-failed',
-      message: 'The latest verify gate result failed.',
-      path: evidence.verify.path,
-      value: evidence,
-      suggestedNext: {
+  const { status, code, message } = assessDoneVerification(changeId, evidence);
+  let suggestedNext;
+  if (status === 'fail') {
+    suggestedNext = {
+      command: `/aif-verify ${changeId}`,
+      reason: code === 'verification-gate-legacy-suggested-next'
+        ? 'receipt predates or does not follow the null suggested_next on pass contract; a single /aif-verify rerun rewrites it'
+        : 'verification evidence must pass before done finalization'
+    };
+    if (code === 'verification-gate-failed') {
+      suggestedNext = {
         command: `/aif-fix ${changeId}`,
         reason: 'fix the failing verification evidence before rerunning /aif-verify'
-      }
-    });
+      };
+    }
   }
-
-  if (/\bCode verification:\s*(PENDING|BLOCKED)\b/i.test(verifyContent) || /\b(Verdict|Code verification|OpenSpec validation|\/aif-verify):\s*FAIL\b/i.test(verifyContent)) {
-    return verifyGateFailure(changeId, evidence, 'verification-ambiguous', 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.');
-  }
-
   return checkResult({
     check: 'verify_gate',
-    level: gate.result.status === 'warn' ? 'warn' : 'pass',
-    blocking: false,
-    code: gate.result.status === 'warn' ? 'verification-gate-warn' : 'verification-gate-pass',
-    message: gate.result.status === 'warn'
-      ? 'The latest verify gate completed with warnings.'
-      : 'The latest verify gate passed.',
-    path: evidence.verify.path,
-    value: evidence
-  });
-}
-
-function verifyGateFailure(changeId, evidence, code, message, suggestedReason) {
-  return checkResult({
-    check: 'verify_gate',
-    level: 'fail',
-    blocking: true,
+    level: status,
     code,
     message,
     path: evidence?.verify?.path,
     value: evidence,
-    suggestedNext: {
-      command: `/aif-verify ${changeId}`,
-      reason: suggestedReason ?? 'verification evidence must pass before done finalization'
-    }
+    suggestedNext
   });
 }
 

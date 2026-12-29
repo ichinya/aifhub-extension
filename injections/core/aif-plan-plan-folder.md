@@ -38,11 +38,11 @@ For stable AI Factory `>=2.18.0`, route resolved `ultra` by the resolved artifac
 
 ### Research and interface choices
 
-After mode/version checks permit planning, read [research delegation and design alternatives](../../skills/shared/RESEARCH-DESIGN.md) when independent fact-finding or a material interface choice needs separate attention. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Apply this in OpenSpec-native and legacy planning: the coordinating parent accepts source-bound findings and compares distinct interfaces before writing the affected design. Keep routine changes direct, preserve the existing artifact owner, and use the same read-only guidance as a local fallback when subagents are unavailable. This does not replace upstream ultra gates or create another planning workflow.
+After mode/version checks permit planning, read research delegation and design alternatives when independent fact-finding or a material interface choice needs separate attention. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Apply this in OpenSpec-native and legacy planning: the coordinating parent accepts source-bound findings and compares distinct interfaces before writing the affected design. Keep routine changes direct, preserve the existing artifact owner, and use the same read-only guidance as a local fallback when subagents are unavailable. This does not replace upstream ultra gates or create another planning workflow.
 
 ### Executable task design
 
-After mode and target checks permit local planning/refinement, follow [executable task design](../../skills/shared/TASK-DESIGN.md) for new task breakdowns, wide migrations or unclear prerequisites. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-DESIGN.md`. Preserve current task identities and the existing bounded inline-verification migration; this guidance does not authorize restructuring an unrelated plan, tracker writes or an implementation runtime.
+After mode and target checks permit local planning/refinement, follow executable task design for new task breakdowns, wide migrations or unclear prerequisites. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-DESIGN.md`. Preserve current task identities and the existing bounded inline-verification migration; this guidance does not authorize restructuring an unrelated plan, tracker writes or an implementation runtime.
 
 ### MCP work-item-derived plan identity
 
@@ -92,11 +92,11 @@ On success, emit `INFO [aif-plan] source-bound plan identity: provider=<provider
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` has `aifhub.tools.openspec: true`, OpenSpec-native instructions override legacy plan-folder instructions.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), OpenSpec-native instructions override legacy plan-folder instructions.
 
 #### SDD planning depth and SessionBrief
 
-For a newly planned canonical change, evaluate the reviewed task facts using the mapping in [SDD profiles](../../docs/sdd-profiles.md) and [ADR 0004](../../docs/adr/0004-sdd-profiles-and-session-brief.md). Keep the public `planning_mode` (`fast | full | ultra`) separate from the internal `profile`: `direct | quick | standard | expanded | ultra | tracer | research`. There is no internal profile named `full`.
+For a newly planned canonical change, evaluate the reviewed task facts using the mapping in SDD profiles at `.ai-factory/extensions/aifhub-extension/docs/sdd-profiles.md` and ADR 0004 at `.ai-factory/extensions/aifhub-extension/docs/adr/0004-sdd-profiles-and-session-brief.md`. Keep the public `planning_mode` (`fast | full | ultra`) separate from the internal `profile`: `direct | quick | standard | expanded | ultra | tracer | research`. There is no internal profile named `full`.
 
 - `direct` recommends the upstream `fast` path for one-file non-behavioral work. Before creating a canonical change, return that owner handoff when the actual mode is `fast`; do not manufacture an OpenSpec change solely to store a decision. Explicit `full` retains compact canonical planning as `quick`.
 - `quick` uses compact `full` planning for a bounded change in one module and at most five expected files. `standard` uses `full` for broader scope and includes design. Public API, security/privacy, migrations, irreversibility, or multiple repositories select `expanded` with design. Explicit `ultra` retains the existing version-gated depth contract. Never silently change the user's command mode; return a mode-mismatch owner handoff when needed.
@@ -373,21 +373,24 @@ The source-template proposal headings are exact and case-sensitive: `## Why`, `#
 ## Risks
 ```
 
+Keep the upstream machine values for selected testing, development and commit settings in `## Settings` when applicable (for example `tdd` and `task-based`). Preserve existing settings on refinement. The OpenSpec test-first requirement applies wherever a useful automated check exists.
+
 `tasks.md` must be a checkbox checklist:
 
+- For OpenSpec coverage, put the requirement name, implementation path and applicable test path on the same checkbox line as the completion check. Nested notes do not identify the task. Use the traceable example in `skills/shared/TASK-DESIGN.md`. When tests are disabled, record the actual manual check and flag any remaining coverage gap.
 - Every task checkbox MUST state how completion will be verified: a test, command, observable behavior, or delivered artifact.
 - Keep that verification in the task description. Use a separate verification task only for broader integration or system behavior that spans multiple implementation tasks.
 
 ```markdown
 # Tasks
 
-## 1. Planning and artifacts
+## 1. Callback validation
 
-- [ ] 1.1 Create/update the OpenSpec proposal, design, tasks, and delta specs; verify the configured strict validation command accepts the complete artifact set
+- [ ] 1.1 Implement OAuth callback validation in src/auth/callback.ts; verify invalid state rejection in tests/auth/callback.test.ts
 
-## 2. Implementation
+## 2. Login
 
-- [ ] 2.1 Implement the scoped behavior; verify the focused regression passes
+- [ ] 2.1 Implement OAuth login in src/auth/login.ts; verify callback handling in tests/auth/login.test.ts
 ```
 
 Delta specs must use OpenSpec requirement sections:
@@ -512,7 +515,7 @@ When running in Codex app/CLI:
 - The planning stage (`/aif-plan full`, `/aif-improve`) should run in Codex Plan mode when structured clarifying questions are needed.
 - This skill may recommend Plan mode, but it does not attempt or promise to switch the Codex session mode. The user controls the mode.
 - In Codex Plan mode, use `request_user_input` only for 1-3 short questions.
-- In Codex Default mode, if a question is needed, ask it as plain text in the assistant message. Do not use `question(...)`, `questionnaire(...)`, or `request_user_input`.
+- In Codex Default mode, use an available host question tool if a question is needed. Otherwise ask in plain text. Never use the Plan-only `request_user_input` in Default mode.
 - If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions; do not fabricate unavailable tools or client actions.
 - In autonomous or subagent mode, do not ask interactive questions. Record assumptions and return blockers/open questions to the parent.
 - See `skills/shared/QUESTION-TOOL.md` for the full runtime question format mapping.

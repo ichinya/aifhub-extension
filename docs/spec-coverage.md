@@ -100,6 +100,8 @@ The default policy follows `workflow.verify_mode` from `.ai-factory/config.yaml`
 
 ## Evidence Sources
 
+Give each task an ID and keep its requirement name, implementation path and applicable test path on the checkbox line in `tasks.md`. The matcher uses keywords and paths on that line. Indented notes may supply additional evidence but do not associate it with the task. Changing only the checkbox state does not create links. Review actual behavior separately, especially when multiple requirements share a task.
+
 The matrix uses:
 
 - OpenSpec delta requirements from `openspec/changes/<change-id>/specs/**/spec.md`

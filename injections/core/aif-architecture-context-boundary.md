@@ -18,8 +18,7 @@ Do not create or use an extension-owned `skills/aif-architecture/` directory. Th
 
 Before resolving architecture scope, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with upstream defaults and state that no AIFHub artifact protocol was detected.
 
 Always respect upstream config resolution for:
@@ -40,7 +39,7 @@ Read applicable accepted architecture decisions. Revisit one only with new sourc
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-architecture` still writes project-level AI Factory architecture context, not canonical OpenSpec lifecycle artifacts.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-architecture` still writes project-level AI Factory architecture context, not canonical OpenSpec lifecycle artifacts.
 
 Allowed writes are limited to:
 

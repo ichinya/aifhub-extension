@@ -8,6 +8,16 @@ Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses
 
 Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
 
+### AIFHub gate output
+
+For any gate result in either mode, follow the machine output rules in `skills/shared/TOOLS.md` before using upstream examples. Keep `suggested_next` null on pass and use literal slash commands in JSON even on Codex. Emit exactly one final block with the actual evidence.
+
+Example for a rule that needs clarification.
+
+```aif-gate-result
+{"schema_version":1,"gate":"rules","status":"warn","blocking":false,"blockers":[],"affected_files":[],"suggested_next":{"command":"/aif-rules","reason":"Clarify the scope of the conflicting rule."}}
+```
+
 ### Goal
 
 Use the upstream `/aif-rules-check` read-only gate as the command owner, while adding AIFHub OpenSpec-native generated rules and artifact ownership rules.
@@ -16,9 +26,7 @@ Use the upstream `/aif-rules-check` read-only gate as the command owner, while a
 
 Before resolving rule sources, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- If the explicit scope is under `openspec/changes/<change-id>/`, use **OpenSpec-native mode**.
-- Otherwise use **Legacy AI Factory-only mode** and follow the upstream rules hierarchy.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 
 ### OpenSpec-native mode
 
@@ -34,7 +42,7 @@ Read canonical OpenSpec artifacts only as context:
 - `openspec/changes/<change-id>/tasks.md`
 - `openspec/changes/<change-id>/specs/**/spec.md`
 
-Load rules in this priority order:
+Load these sources in order. Canonical requirements govern generated guidance. When project rules conflict, a relevant `rules.<area>` overrides `rules.base`, which overrides `paths.rules_file`. Use a default only for an absent key. Report missing configured files without substituting defaults.
 
 1. `.ai-factory/rules/generated/openspec-merged-<change-id>.md`
 2. `.ai-factory/rules/generated/openspec-change-<change-id>.md`
@@ -77,7 +85,7 @@ Next-step routing is one-way with terminal states and wins over any upstream nex
 
 - When this gate passes and `/aif-verify <change-id>` has not already passed for the current change state, the suggested next step is `/aif-verify <change-id>`.
 - When this gate passes and `/aif-verify <change-id>` has already passed for the current change state, the suggested next step is `/aif-done <change-id>`; do not suggest another `/aif-verify` run.
-- When this gate fails or generated rules are missing, stale, or invalid, follow the regeneration route above (`/aif-mode sync --change <change-id>`, then rerun `/aif-rules-check`); do not suggest `/aif-verify` as remediation for a failing rules gate.
+- For missing, stale or invalid generated material, follow the regeneration route above. For a confirmed implementation violation of a current rule, suggest `/aif-fix` with the finding. For an ambiguous project rule, suggest `/aif-rules` for clarification. Keep independent findings visible and do not suggest `/aif-verify` as remediation for a failing rules gate.
 - Do not suggest rerunning this gate after it has already passed for the current change state.
 
 Determine whether `/aif-verify <change-id>` has already passed using the current final `aif-gate-result` block in `.ai-factory/qa/<change-id>/verify.md`. A valid completed `pass` or `warn` counts as already verified if the receipt is current for the change. Reject stale evidence and reports with a pending, blocked, or failed code or validation result. A completed warning receipt does not require another verify run.

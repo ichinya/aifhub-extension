@@ -8,6 +8,16 @@ Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses
 
 Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
 
+### AIFHub gate output
+
+For any gate result in either mode, follow the machine output rules in `skills/shared/TOOLS.md` before using upstream examples. Keep `suggested_next` null on pass and use literal slash commands in JSON even on Codex. Emit exactly one final block with the actual evidence.
+
+This passing result overrides the commit suggestion in VERIFY-REPORT.md.
+
+```aif-gate-result
+{"schema_version":1,"gate":"verify","status":"pass","blocking":false,"blockers":[],"affected_files":[],"suggested_next":null}
+```
+
 ### Goal
 
 Use the built-in `/aif-verify` skill as the canonical verification command for OpenSpec-native changes and the extension's legacy companion plan workflow.
@@ -33,8 +43,7 @@ If both exist, `aif-verify` wins.
 
 Before resolving verification scope, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
 
 ### Legacy ultra marker-first boundary
@@ -49,7 +58,9 @@ In Legacy AI Factory-only mode, classify the normalized project-relative plan en
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-verify` verifies implementation against the active OpenSpec change.
+When coverage misses a task, inspect its checkbox line for the requirement, implementation and test paths. Report missing links to the planning owner. Keep verification read-only on canonical artifacts. Re-run after task edits.
+
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-verify` verifies implementation against the active OpenSpec change.
 
 For a change with SDD inputs/policy or existing SDD runtime artifacts, check `ai-factory aifhub-session-brief status --change <change-id> --json` before consuming its brief. Missing/stale/invalid context or an unavailable helper returns a planning-owner handoff; verification must not compile or repair briefs. The brief is supporting context, never QA evidence. Read canonical requirements/scenarios, `aif-gate-result`, `coverage.json`, `done-readiness.json`, and verification receipts at full fidelity without semantic compaction. Quick planning cannot disable project-required tests/security/review/human approval, migration/rollback, `/aif-verify`, or `/aif-done`. Unopted changes retain canonical filesystem fallback, and `/aif-verify` remains authoritative.
 

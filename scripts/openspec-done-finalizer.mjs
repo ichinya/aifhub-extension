@@ -21,6 +21,7 @@ import {
 } from './openspec-runner.mjs';
 import { inventoryOpenSpecChanges, reconcileOpenSpecGeneratedRules } from './openspec-rules-compiler.mjs';
 import {
+  assessDoneVerification,
   readLatestVerificationEvidence as defaultReadLatestVerificationEvidence
 } from './openspec-verification-context.mjs';
 import {
@@ -39,6 +40,7 @@ import {
   summarizeOpenSpecCoverage
 } from './openspec-coverage-matrix.mjs';
 import {
+  archivePolicyError,
   readOpenSpecPolicy,
   readOpenSpecRulesGateEvidence
 } from './openspec-policy.mjs';
@@ -565,103 +567,12 @@ export async function assertVerificationPassed(changeId, options = {}) {
     rootDir
   });
 
-  if (!evidence?.verify?.exists) {
+  const decision = assessDoneVerification(normalized.changeId, evidence);
+  if (decision.status === 'fail') {
     return createVerificationFailure({
       changeId: normalized.changeId,
-      code: 'verification-evidence-missing',
-      message: `Run /aif-verify ${normalized.changeId} before /aif-done.`,
-      evidence
-    });
-  }
-
-  if (evidence.changeId !== null && evidence.changeId !== undefined && evidence.changeId !== normalized.changeId) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-ambiguous',
-      message: 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.',
-      evidence
-    });
-  }
-
-  if (Array.isArray(evidence.errors) && evidence.errors.length > 0) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-not-passed',
-      message: 'Refusing to archive because verification did not pass.',
-      evidence
-    });
-  }
-
-  const validation = evidence.validation;
-  if (validation === null || validation === undefined) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-ambiguous',
-      message: 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.',
-      evidence
-    });
-  }
-
-  if (!validation.ok) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-not-passed',
-      message: 'Refusing to archive because verification did not pass.',
-      evidence
-    });
-  }
-
-  const verifyContent = evidence.verify.content ?? '';
-  const gate = getVerificationGate(evidence, verifyContent);
-  if (gate.missing) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-gate-missing',
-      message: 'Verification evidence is missing the final aif-gate-result block for the verify gate.',
-      evidence
-    });
-  }
-
-  if (!gate.ok) {
-    if (isLegacySuggestedNextOnPassReceipt(gate)) {
-      return createVerificationFailure({
-        changeId: normalized.changeId,
-        code: 'verification-gate-legacy-suggested-next',
-        message: 'Verification evidence contains a passing gate block with a non-null suggested_next written before or without following the null-on-pass contract; rerun /aif-verify once to rewrite the receipt.',
-        evidence
-      });
-    }
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-gate-invalid',
-      message: 'Verification evidence contains an invalid final aif-gate-result block for the verify gate.',
-      evidence
-    });
-  }
-
-  if (gate.result.status === 'fail') {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-gate-failed',
-      message: 'Refusing to archive because the latest verify gate result failed.',
-      evidence
-    });
-  }
-
-  if (/\bCode verification:\s*(PENDING|BLOCKED)\b/i.test(verifyContent)) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-ambiguous',
-      message: 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.',
-      evidence
-    });
-  }
-
-  if (/\b(Verdict|Code verification|OpenSpec validation|\/aif-verify):\s*FAIL\b/i.test(verifyContent)) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-not-passed',
-      message: 'Refusing to archive because verification did not pass.',
+      code: decision.code,
+      message: decision.message,
       evidence
     });
   }
@@ -996,6 +907,11 @@ export async function archiveChangeWithOpenSpec(changeId, options = {}) {
 
     await writeArchiveEvidence(normalized.changeId, archive, { ...options, rootDir });
     return archive;
+  }
+
+  const archiveError = archivePolicyError(policy);
+  if (archiveError) {
+    return createArchiveFailure({ changeId: normalized.changeId, skipSpecs, error: archiveError });
   }
 
   const detectOpenSpec = options.detectOpenSpec ?? defaultDetectOpenSpec;
@@ -1735,7 +1651,8 @@ function createVerificationFailure({ changeId, code, message, evidence }) {
     errors: [
       {
         code,
-        message
+        message,
+        ...(evidence?.verify?.path ? { path: evidence.verify.path } : {})
       }
     ]
   };
@@ -2023,12 +1940,19 @@ function createCommitMessage(changeId) {
   return `feat: finalize ${changeId}`;
 }
 
+function verificationLabel(verification) {
+  const status = verification?.gateResult?.result?.status;
+  const label = verification?.passed ? (status === 'warn' ? 'WARN' : 'PASS') : 'FAIL';
+  if (process.env.DEBUG_FIX) console.error('[FIX:R4] verification summary', status, label);
+  return label;
+}
+
 function createPrSummary({ changeId, context, archive, readiness }) {
   const validationState = summarizeValidationState(context?.verification?.validation);
   const codeState = summarizeCodeState(context?.verification?.verify?.content);
   const coverageState = context?.coverage?.status ? context.coverage.status.toUpperCase() : 'UNKNOWN';
   const readinessState = readiness?.status ? String(readiness.status).toUpperCase() : 'UNKNOWN';
-  const verificationState = context?.verification?.passed ? 'PASS' : 'FAIL';
+  const verificationState = verificationLabel(context?.verification);
   return [
     '## Summary',
     '',
@@ -2064,7 +1988,7 @@ function renderDoneMarkdown(changeId, summary) {
   const context = summary.context ?? {};
   const archive = summary.archive ?? {};
   const readiness = summary.readiness ?? null;
-  const verificationGate = context?.verification?.passed ? 'PASS' : 'FAIL';
+  const verificationGate = verificationLabel(context?.verification);
   const finalizationStatus = summary.status ?? (summary.ok ? 'PASS' : 'FAIL');
   const canonicalPaths = collectCanonicalArtifactPaths(context.canonicalArtifacts);
   const qaEvidencePaths = collectQaEvidencePaths(changeId, context.verification, context.coverage, readiness);

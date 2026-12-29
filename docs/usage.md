@@ -468,7 +468,7 @@ Reads:
 Writes:
 
 - `.ai-factory/config.yaml`
-- `.ai-factory/rules/base.md`
+- configured `rules.base` (default `.ai-factory/rules/base.md` only for an absent key)
 - missing safe `reviews.policy_file` scaffold (`REVIEW.md` by default)
 - configured `paths.context` project glossary only after explicit user opt-in
 - optional OpenSpec-native skeleton paths such as `openspec/specs/`, `openspec/changes/`, `.ai-factory/state/`, `.ai-factory/qa/`, and `.ai-factory/rules/generated/`
@@ -496,7 +496,7 @@ When `.ai-factory/config.yaml` is missing and the user did not explicitly ask fo
 - `legacy AI Factory-only`
 - `OpenSpec-native`
 
-Existing configs are not prompted again. Codex Default mode asks this as plain text; Codex Plan mode may use `request_user_input`; autonomous/subagent runs default to legacy AI Factory-only and report OpenSpec-native mode as an open question.
+Existing configs are not prompted again. Codex Default mode uses an exposed host question tool or plain text. Codex Plan mode may use `request_user_input`; autonomous/subagent runs default to legacy AI Factory-only and report OpenSpec-native mode as an open question.
 
 If localization questions run first, `/aif-analyze` carries those answers forward and writes them only after the artifact protocol is selected, so language persistence does not accidentally lock in the legacy default.
 
@@ -893,6 +893,8 @@ After implementation, optional read-only gates are available before final verifi
 
 The authoritative final verification remains `/aif-verify <change-id>`.
 
+The four AIFHub gate instructions override conflicting upstream examples. JSON commands keep their slash prefix on every client. A review validator failure stays blocking with its reason in the blocker and a null suggestion. The security prepend changes output guidance only.
+
 Next-step routing between the gates and verification is one-way with terminal states. After `/aif-verify <change-id>` passes and policy-required rules evidence is recorded, the next step is `/aif-done <change-id>`. Implementation findings route to `/aif-fix <change-id>`. If the verifier cannot obtain required rules evidence, it reports the scoped blocker and its recovery. A standalone passing `/aif-rules-check` suggests `/aif-verify <change-id>` only when verification has yet to pass for the current change state. Missing or stale generated rules route to `/aif-mode sync --change <change-id>`. A passing gate keeps `suggested_next` `null` when `status` is `pass` in its `aif-gate-result` block; terminal and forward routing is prose guidance only.
 
 ### `/aif-rules-check`
@@ -904,8 +906,9 @@ Reads:
 - `.ai-factory/rules/generated/openspec-base.md`
 - `.ai-factory/rules/generated/openspec-rules-trace-<change-id>.json`
 - `.ai-factory/rules/generated/index.json`
-- `.ai-factory/RULES.md`
-- `.ai-factory/rules/base.md`
+- configured `paths.rules_file` (default `.ai-factory/RULES.md`)
+- applicable named `rules.<area>` files
+- configured `rules.base` (default `.ai-factory/rules/base.md` only for an absent key)
 - optional canonical OpenSpec context under `openspec/specs/**` and `openspec/changes/<change-id>/**`
 
 Writes:
@@ -914,7 +917,9 @@ Writes:
 
 `/aif-rules-check` is optional after implementation or fixes and useful for strict/high-risk changes. In OpenSpec-native mode it uses generated rules first, loads trace JSON when present, returns a final `aif-gate-result` with `gate: "rules"`, and does not regenerate generated rules.
 
-When verify or done policy requires current rules evidence, `/aif-verify` obtains the scoped audit and saves its final result to `.ai-factory/qa/<change-id>/rules.md`. If rules evidence is the only blocker for an already verified change, `/aif-done` can obtain and save it during finalization. A standalone `/aif-rules-check` is read-only. Use the writer below when persisting a standalone audit or recovering outside the owning skill. Generated rules freshness and rules gate pass are separate signals.
+Canonical OpenSpec requirements govern derived guidance. For conflicts among project files, applicable area rules take precedence over `rules.base`, then `paths.rules_file`. A missing override never reactivates a default path. Regenerate stale derived files. Route implementation violations to `/aif-fix` and unclear project rules to `/aif-rules`.
+
+When verify or done policy requires current rules evidence, `/aif-verify` obtains the scoped audit and saves its final result to `.ai-factory/qa/<change-id>/rules.md`. If absent, invalid or stale rules evidence is the only blocker for an already verified change, `/aif-done` can obtain and save it during finalization and must rerun readiness. A current failing result or disallowed warning still blocks archive. A standalone `/aif-rules-check` is read-only. Use the writer below when persisting a standalone audit or recovering outside the owning skill. Generated rules freshness and rules gate pass are separate signals.
 
 ```bash
 ai-factory aifhub-write-gate-evidence \
@@ -1354,7 +1359,7 @@ $aif-commit
 
 Slash-command runtimes use the same workflow with `/aif-*` commands.
 
-In Codex Default mode, prompts must ask plain-text questions rather than using `request_user_input`.
+In Codex Default mode, use an available host question tool or plain text. The `request_user_input` form requires Plan mode.
 
 When implementation starts, Codex should hydrate runtime todo state from the selected OpenSpec `tasks.md` checklist with `update_plan` when available. If no todo tool is available, it should show a task snapshot and continue from canonical `tasks.md`.
 

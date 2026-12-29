@@ -8,7 +8,7 @@ Reference for the `aif-done` skill and `aifhub-done-finalizer` agents.
 
 ### Entry Conditions
 
-- `.ai-factory/config.yaml` has `aifhub.tools.openspec: true`.
+- The effective mode from `skills/shared/TOOLS.md` is OpenSpec (for example, `aifhub.tools.openspec: true`).
 - Exactly one active change or explicit `<change-id>` is selected.
 - Effective OpenSpec policy is resolved through `scripts/openspec-policy.mjs`.
 - QA evidence exists under `.ai-factory/qa/<change-id>/`.
@@ -270,7 +270,8 @@ For classic legacy status only: `proposed` means compact proposals were presente
 | Verification failed (`fail`) | Stop, suggest `/aif-fix` then `/aif-verify` |
 | Coverage missing, stale, invalid, or failed | Stop, suggest `/aif-verify` |
 | Generated rules missing or stale when required | Stop, suggest `/aif-mode sync --change <change-id>` |
-| Rules gate missing, invalid, failed, or disallowed warning when required | Stop, suggest `/aif-rules-check` and persist the final rules gate result under QA evidence |
+| The only blocking check is `rules_gate` due to missing, stale or invalid required evidence after verification | If available, run the scoped read-only audit, persist its result and repeat readiness in the same invocation. Continue only on policy-accepted evidence and successful readiness. |
+| Audit or writer unavailable, failing result, disallowed warning or another blocker | Stop and report the readiness command and reason exactly. Never force archive. |
 | Workspace dirty outside plan scope | Stop, ask user to confirm |
 | Archive already exists | Refresh archive/spec/index outputs; do not fail |
 | `gh` not available | Output manual PR instructions instead of failing |

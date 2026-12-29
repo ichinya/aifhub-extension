@@ -6,7 +6,7 @@ Apply this block before the upstream `aif-fix` body. When any rule below conflic
 
 Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
 
-Once artifact classification permits local execution, follow [test quality and readiness waits](../../skills/shared/TEST-QUALITY.md) before selecting or changing an automated check or a readiness wait. This applies to OpenSpec-native and classic legacy execution; preserve marker-first delegation and no-test fallbacks.
+Once artifact classification permits local execution, follow test quality and readiness waits before selecting or changing an automated check or a readiness wait. This applies to OpenSpec-native and classic legacy execution; preserve marker-first delegation and no-test fallbacks.
 
 Resolve the policy from the AIFHub extension root; in an installed project it is `.ai-factory/extensions/aifhub-extension/skills/shared/TEST-QUALITY.md`. Do not create a replacement policy in the consumer project.
 
@@ -14,7 +14,7 @@ Resolve user-facing prose language in this order: use a usable non-empty `langua
 
 ### Difficult reproductions
 
-After classification and finding selection permit local investigation, read [reproduction for difficult bugs](../../skills/shared/BUG-REPRODUCTION.md) when the selected scenario is large, slow or intermittent. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/BUG-REPRODUCTION.md`. Preserve the original signal, minimize only when useful, and verify both the reduced and original cases. Existing fallback decisions, attempt guards, write scope and ultra handoffs take precedence.
+After classification and finding selection permit local investigation, read reproduction for difficult bugs when the selected scenario is large, slow or intermittent. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/BUG-REPRODUCTION.md`. Preserve the original signal, minimize only when useful, and verify both the reduced and original cases. Existing fallback decisions, attempt guards, write scope and ultra handoffs take precedence.
 
 ### Goal
 
@@ -33,8 +33,7 @@ If both exist, `aif-fix` wins.
 
 Before resolving fix findings, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
 
 ### Legacy ultra marker-first boundary
@@ -54,13 +53,15 @@ Resolve the policy from the AIFHub extension root; in an installed project it is
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-fix` applies selected QA findings for the active OpenSpec change.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-fix` applies selected QA findings for the active OpenSpec change.
 
 For plan content, read only the canonical OpenSpec artifacts listed below. Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
 
 Use `buildFixContext(options)` from `scripts/openspec-execution-context.mjs` when available before editing implementation files. Treat the returned resolver diagnostics, canonical artifacts, QA evidence, generated rules, OpenSpec apply instructions, runtime paths, warnings, and errors as the machine-readable fix context. If the helper is unavailable, fall back to the explicit filesystem reads and runtime boundaries in this section.
 
 Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
+
+Resolve mode before the upstream fix-plan check. Never execute, delete or select `FIX_PLAN.md` in OpenSpec-native mode, even when present. Legacy handling stays upstream. With empty input, resolve the active change and list its actionable QA or review findings. Reuse an explicit selection, including a request to fix all in scope. Ask only if selection is unresolved. With no applicable findings, stop without edits. Return scope changes to `/aif-improve <change-id>` and unrelated work to planning.
 
 Bug-fix routing:
 
@@ -137,7 +138,7 @@ A passing post-fix check is supporting runtime evidence only. `/aif-fix` must no
 
 #### Persistent fix runs and no-progress guard
 
-For both configured OpenSpec and complete classic plans after marker-first classification, use `ai-factory aifhub-execution <action> --json` with JSON on stdin; consult the installed extension's `docs/workflow-mechanics.md` for payloads. Follow the service-mechanics boundary and durable execution/recovery section of [task coordination](../../skills/shared/TASK-COORDINATION.md). Fix attempts remain single-task; the helper requires current finding context for an already checked task and never reopens it. Valid ultra delegates exactly to upstream before local state.
+For both configured OpenSpec and complete classic plans after marker-first classification, use `ai-factory aifhub-execution <action> --json` with JSON on stdin; consult the installed extension's `docs/workflow-mechanics.md` for payloads. Follow the service-mechanics boundary and durable execution/recovery section of task coordination at `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-COORDINATION.md`. Fix attempts remain single-task; the helper requires current finding context for an already checked task and never reopens it. Valid ultra delegates exactly to upstream before local state.
 
 - The parent calls `start` before edits with the assigned canonical task, unique run, owner/worker labels, `role: fix`, and explicit selected-finding file/directory scope. Include additional policy or external input files in `context_paths`. On re-entry, call read-only `resume` before editing; stale input requires parent reassessment and a fresh assignment, not overwriting the old checkpoint.
 - Persist meaningful progress with `checkpoint` and the current version. Existing `writeFixTrace()` remains the owner of readable root-cause and regression evidence.

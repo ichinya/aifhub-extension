@@ -25,9 +25,10 @@ If both exist, `aif-improve` wins.
 
 Before resolving a target, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
+
+For `--list` in OpenSpec-native mode, enumerate active change IDs and their task paths under the configured changes root, excluding `archive/` and unsafe entries. This is read-only. Report an empty list or a read error explicitly. Stop before single-target resolution, legacy plan discovery, questions, delegation or refinement. Legacy listing stays with the upstream list procedure.
 
 ### Legacy ultra marker-first boundary
 
@@ -40,15 +41,15 @@ In Legacy AI Factory-only mode, classify the normalized project-relative plan en
 
 ### Research and interface choices
 
-After target classification permits local refinement, read [research delegation and design alternatives](../../skills/shared/RESEARCH-DESIGN.md) when an affected design needs independent fact-finding or comparison of materially different interfaces. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Apply it to OpenSpec-native and classic legacy refinement, preserving settled decisions and unrelated plan content. The coordinating parent owns support dispatch and acceptance; the authorized refinement writer retains its assigned artifact scope and reconciles evidence before edits. A delegated polisher returns missing questions to its parent without nested workers. Small refinements remain direct. Valid legacy ultra handoffs and invalid/collision stops above take precedence.
+After target classification permits local refinement, read research delegation and design alternatives when an affected design needs independent fact-finding or comparison of materially different interfaces. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Apply it to OpenSpec-native and classic legacy refinement, preserving settled decisions and unrelated plan content. The coordinating parent owns support dispatch and acceptance; the authorized refinement writer retains its assigned artifact scope and reconciles evidence before edits. A delegated polisher returns missing questions to its parent without nested workers. Small refinements remain direct. Valid legacy ultra handoffs and invalid/collision stops above take precedence.
 
 ### Executable task design
 
-After mode and target checks permit local planning/refinement, follow [executable task design](../../skills/shared/TASK-DESIGN.md) for new task breakdowns, wide migrations or unclear prerequisites. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-DESIGN.md`. Preserve current task identities and the existing bounded inline-verification migration; this guidance does not authorize restructuring an unrelated plan, tracker writes or an implementation runtime.
+After mode and target checks permit local planning/refinement, follow executable task design for new task breakdowns, wide migrations or unclear prerequisites. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-DESIGN.md`. Preserve current task identities and the existing bounded inline-verification migration; this guidance does not authorize restructuring an unrelated plan, tracker writes or an implementation runtime.
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-improve` refines an existing OpenSpec-native change.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-improve` refines an existing OpenSpec-native change.
 
 For plan content, read only the canonical OpenSpec artifacts listed below. Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
 
@@ -160,6 +161,7 @@ Preservation rules:
 - On an explicit research rebase, copy the selected current Active Summary, recompute the stable digest, update the `Source` path plus `Updated` and `SHA256` metadata, and report that committed scope changed.
 - Preserve user-written sections unless they are explicitly obsolete or contradict the refined requirement.
 - Prefer patch-style edits over whole-file regeneration.
+- For OpenSpec coverage, put the requirement name, implementation path and applicable test path on the same checkbox line as the completion check. Nested notes do not identify the task. Use the traceable example in `skills/shared/TASK-DESIGN.md`. When tests are disabled, record the actual manual check and flag any remaining coverage gap.
 - In `tasks.md`, require every task checkbox to state its completion verification inline through a test, command, observable behavior, or delivered artifact. Keep a separate verification task only when it checks broader integration or system behavior spanning multiple implementation tasks.
 - For a `tasks.md` created before this rule, treat every checkbox missing inline completion verification as affected by a bounded checklist migration, even when its implementation action is otherwise unrelated to the requested refinement.
 - For each migrated checkbox, preserve its task number, checked/unchecked state, order, and original action and intent. Append only the concrete verification clause needed for compliance; do not split, merge, reorder, renumber, reopen, complete, or broaden the task.
@@ -180,8 +182,8 @@ Before:
 After:
 
 ```markdown
-- [x] 1.1 Add parser support; verify focused parser tests pass
-- [ ] 1.2 Update usage docs; verify documentation contract tests pass
+- [x] 1.1 Add parser support; verify YAML comments in src/parser.ts with tests/parser.test.ts
+- [ ] 1.2 Update usage docs; verify docs/usage.md with scripts/docs-workflow-contract.test.mjs
 ```
 
 Validation and runtime state:
@@ -244,7 +246,7 @@ When running in Codex app/CLI:
 - The refinement stage (`/aif-improve`) should run in Codex Plan mode when structured clarifying questions are needed.
 - This skill may recommend Plan mode, but it does not attempt or promise to switch the Codex session mode. The user controls the mode.
 - In Codex Plan mode, use `request_user_input` only for 1-3 short questions.
-- In Codex Default mode, if a question is needed, ask it as plain text in the assistant message. Do not use `question(...)`, `questionnaire(...)`, or `request_user_input`.
+- In Codex Default mode, use an available host question tool if a question is needed. Otherwise ask in plain text. Never use the Plan-only `request_user_input` in Default mode.
 - If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions; do not fabricate unavailable tools or client actions.
 - In autonomous or subagent mode, do not ask interactive questions. Record assumptions and return blockers/open questions to the parent.
 - See `skills/shared/QUESTION-TOOL.md` for the full runtime question format mapping.

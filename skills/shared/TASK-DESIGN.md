@@ -2,6 +2,14 @@
 
 Use from `/aif-plan` or `/aif-improve` after the selected mode and target permit local planning/refinement. The `/aif-implement` coordinator may use it read-only during task preflight. Preserve the caller's artifact ownership, research handoff, original request, committed research, task identity and progress rules. Small changes need only their concrete action and completion check.
 
+## OpenSpec traceability
+
+Keep the requirement name, a concrete implementation path and the applicable test path on the checkbox line. Both execution and coverage read that line. Details can follow as notes. Give independent behaviors separate tasks when planning new work. Preserve existing task IDs and settings during refinement. A manual check should describe the observed result without claiming automated coverage.
+
+```markdown
+- [ ] 1.1 Implement OAuth login in src/auth/login.ts and verify callback handling in tests/auth/login.test.ts.
+```
+
 ## Establish what is ready
 
 For a supplied issue, request or plan, separate the reported problem from the proposed solution. Inspect the relevant existing behavior and callers by domain concept, not just a matching symbol or issue title. Distinguish already covered, partly covered, contradicted and not yet verified behavior, with direct source evidence. Finding an implementation does not establish that it works for the reported case. Read-only planning may inspect existing check evidence; it does not gain permission to run a reproduction that needs writes, services or external access.

@@ -10,6 +10,20 @@ After config and language resolution, follow `skills/shared/REVIEW-POLICY.md` to
 
 Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
 
+### AIFHub gate output
+
+For any gate result in either mode, follow the machine output rules in `skills/shared/TOOLS.md` before using upstream examples. Keep `suggested_next` null on pass and use literal slash commands in JSON even on Codex. Emit exactly one final block with the actual evidence.
+
+Use the following pass example even if the upstream text recommends a commit. If the review validator fails, keep the blocking failure and record its actual reason in the blocker summary. Leave the entire suggestion null. Never recommend a commit or treat unvalidated candidates as confirmed defects.
+
+```aif-gate-result
+{"schema_version":1,"gate":"review","status":"pass","blocking":false,"blockers":[],"affected_files":[],"suggested_next":null}
+```
+
+```aif-gate-result
+{"schema_version":1,"gate":"review","status":"fail","blocking":true,"blockers":[{"id":"review-validation-failed","severity":"error","summary":"The validator could not confirm the candidate findings."}],"affected_files":[],"suggested_next":null}
+```
+
 ### Goal
 
 Keep `/aif-review` read-only while applying durable project review guidance and allowing optional, user-owned provider context for version-sensitive library/API review.
@@ -18,8 +32,7 @@ Keep `/aif-review` read-only while applying durable project review guidance and 
 
 Before resolving review scope, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
 - If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
 
 ### Project Review Policy
@@ -49,7 +62,7 @@ Do not let a code-quality pass erase or downgrade a plan/spec compliance finding
 
 ### Specialized review support
 
-When an authorized review benefits from independent focused questions, follow [specialized review support](../../skills/shared/REVIEW-DELEGATION.md). Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/REVIEW-DELEGATION.md`. Only the coordinating parent dispatches permitted support workers. Keep the two-pass order, exact target and complete coverage; reconcile evidence before the single existing verdict. Without subagents, perform the permitted review directly and describe its actual independence.
+When an authorized review benefits from independent focused questions, follow specialized review support. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/REVIEW-DELEGATION.md`. Only the coordinating parent dispatches permitted support workers. Keep the two-pass order, exact target and complete coverage; reconcile evidence before the single existing verdict. Without subagents, perform the permitted review directly and describe its actual independence.
 
 Do not add review sidecars solely because concurrency is available. Assign each permitted sidecar a distinct question and expected coverage, while preserving all user- or project-required independent roles.
 
@@ -61,7 +74,7 @@ Resolve the policy from the AIFHub extension root; in an installed project it is
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-review` is an optional read-only gate for one active OpenSpec change.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-review` is an optional read-only gate for one active OpenSpec change.
 
 Read context may include:
 
@@ -146,4 +159,4 @@ When OpenSpec-native mode is not enabled, preserve upstream review behavior and 
 - Include provider context in evidence only when it materially influenced a finding.
 - Include review policy state and its normalized project-relative path in human-readable evidence when it materially influenced the review; do not copy policy contents.
 - If Context7 or Graphify was unavailable or not used, mention it only when relevant to residual risk.
-- End with the upstream `aif-gate-result` contract for `/aif-review`.
+- End with exactly one `aif-gate-result` for `/aif-review` using the AIFHub gate output rules above.

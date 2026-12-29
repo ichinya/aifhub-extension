@@ -7,7 +7,7 @@ This reference is kept for backward compatibility only.
 ## Ownership
 
 - `DESCRIPTION.md` is owned by core `/aif`
-- `aif-analyze` owns only `config.yaml` and `rules/base.md`
+- `aif-analyze` owns `config.yaml`, the resolved `rules.base` and the missing configured review-policy scaffold
 
 ## Current Behavior
 

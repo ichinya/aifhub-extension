@@ -33,7 +33,7 @@ If `.ai-factory/config.yaml` is missing, do not fabricate OpenSpec context. Emit
 
 #### OpenSpec-native mode
 
-Use this mode only when `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`.
+Use this section when the effective mode from `skills/shared/TOOLS.md` is OpenSpec (for example, `aifhub.tools.openspec: true`).
 
 Read-only freshness inputs may include:
 

@@ -1,6 +1,6 @@
 # AIFHub Artifact Modes
 
-Read [tool selection and artifact ownership](../../shared/TOOLS.md) before choosing artifact paths or lifecycle instructions.
+Read tool selection and artifact ownership in `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the project root (or `skills/shared/TOOLS.md` in a verified AIFHub source checkout) before choosing artifact paths or lifecycle instructions.
 
 ## OpenSpec-Native Mode
 
