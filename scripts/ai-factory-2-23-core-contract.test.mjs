@@ -11,6 +11,24 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
+// Compare the actual client rendering, including the report linked by aif-verify.
+// Only navigation differs. Never repair a receipt submitted to writeGateEvidence.
+async function expectedGateExamples(file, base, gate) {
+  const source = gate === 'verify'
+    ? await fs.readFile(path.join(path.dirname(file), 'references/VERIFY-REPORT.md'), 'utf8')
+    : base.toString('utf8');
+  return [...source.matchAll(/`{3}aif-gate-result\s+([\s\S]*?)`{3}/g)].map(([, body]) => {
+    const example = JSON.parse(body);
+    assert.equal(example.gate, gate);
+    if (example.status === 'pass' || example.suggested_next?.command === null) {
+      example.suggested_next = null;
+    } else if (example.suggested_next) {
+      example.suggested_next.command = example.suggested_next.command.replace(/^\$aif-/, '/aif-');
+    }
+    return example;
+  });
+}
+
 // Exact-tag custody (2.23.0 is the first annotated tag of the line: tag object
 // 38190bbc253cf99bf70d612941eb9020e1b3bb3e dereferences to commit
 // eabdfe9c8015e07ac7334bb9a66c262d94034d08 = npm ai-factory@2.23.0 gitHead).
@@ -169,6 +187,8 @@ async function verifyCore(t, upstream, version) {
           if (gate && pass === 0) {
             const examples = [...block.matchAll(/`{3}aif-gate-result\s+([\s\S]*?)`{3}/g)];
             assert.equal(examples.length, gate === 'review' ? 2 : 1, label);
+            assert.deepEqual(examples.map(([, body]) => JSON.parse(body)),
+              await expectedGateExamples(file, base.get(file), gate), label + ' upstream example payloads');
             for (const [markdown, body] of examples) {
               const value = JSON.parse(body);
               const changeId = 'installed-' + runtime.id + '-' + gate + '-' + value.status;

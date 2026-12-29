@@ -17,7 +17,7 @@ const REPO_ROOT = resolve(__dirname, '..');
 
 const SHARED_LANGUAGE_POLICY_ASSET = 'skills/shared/LANGUAGE-POLICY.md';
 const SHARED_PROJECT_GLOSSARY_ASSET = 'skills/shared/PROJECT-GLOSSARY.md';
-const UI_LANGUAGE_RESOLUTION_CLAUSE = 'Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.';
+const UI_LANGUAGE_RESOLUTION_CLAUSE = 'The shared language policy overrides upstream UI defaults.';
 
 const EXPLICIT_REFERENCE_ASSETS = [
   SHARED_LANGUAGE_POLICY_ASSET,
@@ -244,6 +244,7 @@ const CONTEXT7_CONTEXT_DOC_ASSETS = [
 ];
 
 const CONTEXT7_CONTEXT_PROMPT_ASSETS = [
+  'skills/shared/CONTEXT7.md',
   'injections/core/aif-explore-plan-folder.md',
   'injections/core/aif-plan-plan-folder.md',
   'injections/core/aif-review-context-providers.md',
@@ -573,6 +574,31 @@ describe('OpenSpec-native prompt asset contract', () => {
         await readFile(join(REPO_ROOT, ref), 'utf8');
       }
     }
+  });
+
+  it('routes planning and gate instructions to a single published policy', async () => {
+    const { injections } = await loadManifest();
+    const tools = await readRepoFile('skills/shared/TOOLS.md');
+    const design = await readRepoFile('skills/shared/TASK-DESIGN.md');
+    const lint = extractMarkdownSection(design, 'Optional requirement ambiguity lint');
+    for (const token of ['suspected_requirement_revision_conflict', 'exactly two source references',
+      'advisory scan was not performed', 'abstained: true', 'Requirements Reconciliation']) {
+      assertIncludes(lint, token, 'shared requirement lint');
+    }
+    for (const { file, target } of injections) {
+      const body = await readFile(join(REPO_ROOT, file), 'utf8');
+      if (['aif-plan', 'aif-improve'].includes(target)) {
+        assertOrder(body, ['optional requirement ambiguity lint in `skills/shared/TASK-DESIGN.md`',
+          'aifhub.requirementLint.enabled: true', 'ai-factory aifhub-requirement-lint'], target);
+        assertNotIncludes(body, 'suspected_requirement_revision_conflict', target);
+        assertNotIncludes(body, '500 characters', target);
+      }
+      if (['aif-review', 'aif-verify', 'aif-security-checklist', 'aif-rules-check'].includes(target)) {
+        assertOrder(body, ['machine output rules in `skills/shared/TOOLS.md`', '```aif-gate-result'], target);
+      }
+    }
+    assertIncludes(tools, '`suggested_next: null`', 'gate navigation');
+    assertIncludes(tools, '`$aif-` prefix to `/aif-`', 'wire command spelling');
   });
 
   it('R12–R13 keeps effective gate examples valid even when clients rewrite upstream commands', async () => {
@@ -948,6 +974,7 @@ describe('OpenSpec-native prompt asset contract', () => {
         `${label} should contain exactly one operational UI-language clause`
       );
       assertOrder(asset, [policyReference, UI_LANGUAGE_RESOLUTION_CLAUSE], label);
+      assertNotIncludes(asset, 'Resolve user-facing prose language in this order', label);
     }
   });
 
@@ -1116,6 +1143,9 @@ describe('OpenSpec-native prompt asset contract', () => {
       'aif-fix'
     ]);
 
+    const safeguards = extractMarkdownSection(await readRepoFile('skills/shared/TOOLS.md'), 'Legacy classification safeguards');
+    assertIncludes(safeguards, '`shape`, safe project-relative `entrypoint`, and `handoff`', 'legacy handoff');
+    assertIncludes(safeguards, 'Never include marker bodies, phase contents, request/research bodies, credentials, raw stdout, or raw stderr', 'legacy diagnostics');
     for (const { asset: relativePath, handoff, outcome } of adapters) {
       assert.equal(outcome, 'fail-closed-stop', `runtime=injection asset=${relativePath} case=fail-closed-stop`);
       const asset = await readRepoFile(relativePath);
@@ -1145,8 +1175,7 @@ describe('OpenSpec-native prompt asset contract', () => {
         '`verify.md`',
         '`status.yaml`',
         '`explore.md`',
-        '`shape`, safe project-relative `entrypoint`, and `handoff`',
-        'never include marker bodies, phase contents, request/research bodies, credentials, raw stdout, or raw stderr'
+        'legacy classification safeguards in `skills/shared/TOOLS.md`'
       ]) {
         assertIncludes(guard, expected, `runtime=injection asset=${relativePath} case=fail-closed-stop`);
       }
@@ -1374,6 +1403,11 @@ describe('OpenSpec-native prompt asset contract', () => {
   it('documents Context7 as optional documentation context, not an AIFHub dependency', async () => {
     for (const relativePath of [...CONTEXT7_CONTEXT_DOC_ASSETS, ...CONTEXT7_CONTEXT_PROMPT_ASSETS]) {
       const asset = await readRepoFile(relativePath);
+      if (relativePath.startsWith('injections/core/')) {
+        assertIncludes(asset, '`.ai-factory/extensions/aifhub-extension/skills/shared/CONTEXT7.md`', relativePath);
+        assertNotIncludes(asset, 'run `ctx7 setup`', relativePath);
+        continue;
+      }
       assertContext7OptionalDocumentationGuidance(asset, relativePath);
     }
 

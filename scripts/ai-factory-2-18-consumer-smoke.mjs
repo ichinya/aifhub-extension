@@ -101,7 +101,7 @@ const ULTRA_PLAN_ID = 'ultra-smoke';
 const SHARED_LANGUAGE_POLICY_PATH = 'skills/shared/LANGUAGE-POLICY.md';
 const PROMPT_LANGUAGE_TARGET = 'aif-review';
 const UPSTREAM_REVIEW_LANGUAGE_DEFAULT = 'Language: `en` (English)';
-const UI_LANGUAGE_RESOLUTION_CLAUSE = 'Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.';
+const UI_LANGUAGE_RESOLUTION_CLAUSE = 'The shared language policy overrides upstream UI defaults.';
 
 const ARTIFACT_FIXTURES = Object.freeze({
   'openspec/changes/smoke-preserved/proposal.md': '# Proposal\n\nPreserve canonical proposal.\n',

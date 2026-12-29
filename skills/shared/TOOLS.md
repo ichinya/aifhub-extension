@@ -35,9 +35,27 @@ With `openspec: false`, do not create, select, validate, compile, or archive Ope
 
 Legacy per-provider `enable` flags do not turn tools on. New and updated configurations use the boolean mapping. `/aif-mode openspec` and `/aif-mode ai-factory` set only `tools.openspec` to true or false, preserve HLV/Lekalo choices, and reconcile the selected paths. Advanced OpenSpec settings remain under `aifhub.openspec`; provider limits and required/optional policy remain under `aifhub.providers`.
 
+## Routing shared by skill overrides
+
+Resolve paths beginning with `skills/` from the same extension root as this file. When config is missing outside bootstrap, report that no OpenSpec-native protocol was detected if the response permits prose. Preserve exact handoffs.
+
+Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
+
+### Accepted spec inventory
+
+Before selecting or changing a capability, inventory accepted specs under `openspec/specs/**`, separately from active changes. Reuse each existing capability's exact path, including nested directories. Read relevant accepted specs in full, including scenarios, before deciding what is covered. If using the optional CLI, `openspec list --specs` inventories specs. Plain `openspec list` inventories changes and cannot substitute for it. Filesystem discovery remains sufficient when the CLI is unavailable. This does not add Store selection or initialization authority.
+
+### Legacy classification safeguards
+
+For `ultra-invalid` or `collision`, stop before any write. Return only `shape`, safe project-relative `entrypoint` and classifier `code`. For `classic-pair` or `classic-folder-only` continue with the calling skill’s companion rules. Ignore unrelated directories.
+
+For a valid ultra handoff, diagnostics may include only `shape`, safe project-relative `entrypoint`, and `handoff`. Never include marker bodies, phase contents, request/research bodies, credentials, raw stdout, or raw stderr.
+
 ## Machine output for AIFHub gates
 
 Keep upstream audit criteria and read-only boundaries. The following JSON rules take precedence over conflicting upstream examples, including linked report templates. They apply whenever a final `aif-gate-result` is requested. Exact handoffs and list-only responses stay unchanged.
+
+Use the gate-specific examples in the AIFHub block as the authoritative rendering of upstream templates. Emit exactly one final block with actual evidence. Preserve upstream fields except for the following routing rules. A commit suggestion on success and a validator failure with `command: null` both map to `suggested_next: null`. Translate a client’s `$aif-` prefix to `/aif-` only for allowed remediation commands. Leave blocker summaries, file paths and human prose intact.
 
 - Preserve the actual gate, status, blockers, provenance and affected files. Only `fail` is blocking. Keep the validation failure reason in the blocker summary even if no command is appropriate.
 - For `pass`, set `suggested_next` to JSON `null`. Put forward steps such as commit or finalization only in prose.

@@ -176,22 +176,24 @@ describe('OpenSpec 1.17 cumulative reviewed baseline', () => {
   });
 
   it('keeps authoring guidance aligned with the 1.16.x/1.17.0 strict boundaries', async () => {
+    const guidance = await readFile(new URL('../skills/shared/TASK-DESIGN.md', import.meta.url), 'utf8');
     for (const skill of ['aif-plan', 'aif-improve']) {
       const prompt = await readFile(new URL(`../injections/core/${skill}-plan-folder.md`, import.meta.url), 'utf8');
-      for (const phrase of [
-        '1.14.x–1.17.0',
-        '500 characters',
-        'MODIFIED',
-        'skip_design',
-        'preserve user metadata',
-        'durable requirement/scenario names',
-        'every `#### Scenario:` must author a `- **WHEN**` or `- **GIVEN**` trigger step and a `- **THEN**` outcome step',
-        'ADDED/MODIFIED/REMOVED/RENAMED Requirements plus `## Purpose`',
-        '`openspec/config.yaml` must stay valid YAML',
-        'requirement headers are always authored with a space (`### Requirement:`)',
-        'closed `## Heading ##` forms remain accepted'
-      ]) assert.ok(prompt.includes(phrase), `${skill}: ${phrase}`);
+      assert.ok(prompt.includes('OpenSpec strict validation in `skills/shared/TASK-DESIGN.md`'), skill);
     }
+    for (const phrase of [
+      '1.14.x–1.17.0',
+      '500 characters',
+      'MODIFIED',
+      'skip_design',
+      'preserve user metadata',
+      'durable requirement/scenario names',
+      'every `#### Scenario:` must author a `- **WHEN**` or `- **GIVEN**` trigger step and a `- **THEN**` outcome step',
+      'ADDED/MODIFIED/REMOVED/RENAMED Requirements plus `## Purpose`',
+      '`openspec/config.yaml` must stay valid YAML',
+      'requirement headers are always authored with a space (`### Requirement:`)',
+      'closed `## Heading ##` forms remain accepted'
+    ]) assert.ok(guidance.includes(phrase), phrase);
     const skill = await readFile(new URL('../skills/aif-analyze/SKILL.md', import.meta.url), 'utf8');
     const skillVersion = await readAnalyzeSkillVersion();
     assert.ok(skillVersion.ok, skillVersion.error?.message);

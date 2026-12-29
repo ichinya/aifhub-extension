@@ -1,16 +1,17 @@
 ## AIFHub Verify OpenSpec-native Override
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this block before the upstream `aif-verify` body. When this guidance conflicts with the base skill text, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### AIFHub gate output
 
-For any gate result in either mode, follow the machine output rules in `skills/shared/TOOLS.md` before using upstream examples. Keep `suggested_next` null on pass and use literal slash commands in JSON even on Codex. Emit exactly one final block with the actual evidence.
+Use the machine output rules in `skills/shared/TOOLS.md` for this gate in both modes.
 
 This passing result overrides the commit suggestion in VERIFY-REPORT.md.
 
@@ -43,8 +44,7 @@ If both exist, `aif-verify` wins.
 
 Before resolving verification scope, read `.ai-factory/config.yaml` when it exists.
 
-- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
-- If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
+- Apply the effective mode in `skills/shared/TOOLS.md` before path selection.
 
 ### Legacy ultra marker-first boundary
 
@@ -52,9 +52,9 @@ In Legacy AI Factory-only mode, classify the normalized project-relative plan en
 
 - For `ultra-valid`, stop all AIFHub companion logic and return the exact upstream handoff `/aif-verify <entrypoint>`. Upstream owns bundle verification atomically. After upstream verification emits its one final validated `aif-gate-result`, pass that exact structured gate outcome and the normalized entrypoint to `writeLegacyUltraVerificationReceipt()` from `scripts/legacy-ultra-verification-receipt.mjs`. Record both `pass` and non-pass outcomes; the helper binds the receipt to the current bundle, source revision, and deterministic worktree and writes only `.ai-factory/state/legacy-ultra-verification/<entrypoint-digest>.json`. A missing or invalid final gate must not create a receipt.
 - The receipt and explicitly configured provider overlay are the only AIFHub writes permitted for `ultra-valid`. Do not create or synchronize a sibling `<plan-id>.md`, `task.md`, `context.md`, `rules.md`, `verify.md`, `status.yaml`, `explore.md`, any OpenSpec artifact, unrelated QA evidence, or finalization artifact. Never edit the ultra bundle while recording the receipt.
-- For `ultra-invalid` or `collision`, fail closed before any write and report only bounded `shape`, safe `entrypoint`, and classifier `code` values.
-- For `classic-pair` or `classic-folder-only`, continue with the classic companion rules below. An unrelated directory is not a plan.
-- Diagnostics may include only `shape`, safe project-relative `entrypoint`, and `handoff`; never include marker bodies, phase contents, request/research bodies, credentials, raw stdout, or raw stderr.
+- Stop before any write on `ultra-invalid` or `collision`.
+- Continue only on `classic-pair` or `classic-folder-only`.
+- Apply the legacy classification safeguards in `skills/shared/TOOLS.md`.
 
 ### OpenSpec-native mode
 
@@ -64,7 +64,8 @@ When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`)
 
 For a change with SDD inputs/policy or existing SDD runtime artifacts, check `ai-factory aifhub-session-brief status --change <change-id> --json` before consuming its brief. Missing/stale/invalid context or an unavailable helper returns a planning-owner handoff; verification must not compile or repair briefs. The brief is supporting context, never QA evidence. Read canonical requirements/scenarios, `aif-gate-result`, `coverage.json`, `done-readiness.json`, and verification receipts at full fidelity without semantic compaction. Quick planning cannot disable project-required tests/security/review/human approval, migration/rollback, `/aif-verify`, or `/aif-done`. Unopted changes retain canonical filesystem fallback, and `/aif-verify` remains authoritative.
 
-For plan content, read only the canonical OpenSpec artifacts listed below. Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
+For plan content, read only the canonical OpenSpec artifacts listed below.
+Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
 
 Before running lint, tests, code review, security review, or rules review, resolve the active change, ensure runtime layout, and use `scripts/openspec-verification-context.mjs` with `scripts/openspec-runner.mjs` when available. Request validation through `validateOpenSpecChange(changeId)` and status through `getOpenSpecStatus(changeId)` from the shared runner. Resolve effective policy through `scripts/openspec-policy.mjs`. Fail invalid OpenSpec artifacts before code checks. Treat missing CLI, generated rules, rules gate evidence, and coverage evidence as degraded warnings unless strict config such as `aifhub.openspec.requireCliForVerify` or the matching verify policy flag requires failure. Resolve required rules evidence as described below. Use the resulting `shouldRunCodeVerification` to admit code checks; `false` still blocks them.
 
@@ -73,8 +74,6 @@ Before running lint, tests, code review, security review, or rules review, resol
 When effective policy requires a rules pass for verify or done, use a current, policy-accepted `rules` receipt for this exact change and checked scope. If it is missing, stale, invalid, or otherwise unacceptable, run the scoped read-only `/aif-rules-check` audit within this invocation using its installed rule sources and output contract. Do this after canonical preflight and before code checks. A rules-evidence-only preflight blocker permits the audit and evidence write. After writing the receipt, refresh preflight and check `shouldRunCodeVerification` before running code checks.
 
 Pass the exact final rules gate output to `ai-factory aifhub-write-gate-evidence --change <change-id> --gate rules --json` on stdin. Use `--force` only to replace an existing receipt with the newly completed audit. Check the write result and the recorded gate status. The verifier owns this write, including when a read-only rules sidecar supplies the result. Do not request a separate rules-check invocation or a user-created Markdown file when the audit and writer are available. Report a genuine audit or persistence blocker with its scoped remedy. If only done policy requires a pass, report any unresolved rules blocker separately and recommend finalization only when the receipt satisfies done policy.
-
-Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
 
 Resolve the active change using `scripts/active-change-resolver.mjs` when available:
 

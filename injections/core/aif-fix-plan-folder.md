@@ -1,16 +1,17 @@
 ## AIFHub Fix OpenSpec-native Override
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this block before the upstream `aif-fix` body. When any rule below conflicts with the base skill text, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
 Once artifact classification permits local execution, follow test quality and readiness waits before selecting or changing an automated check or a readiness wait. This applies to OpenSpec-native and classic legacy execution; preserve marker-first delegation and no-test fallbacks.
 
 Resolve the policy from the AIFHub extension root; in an installed project it is `.ai-factory/extensions/aifhub-extension/skills/shared/TEST-QUALITY.md`. Do not create a replacement policy in the consumer project.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### Difficult reproductions
 
@@ -33,17 +34,16 @@ If both exist, `aif-fix` wins.
 
 Before resolving fix findings, read `.ai-factory/config.yaml` when it exists.
 
-- Use the effective mode from `skills/shared/TOOLS.md` before selecting paths. Stop on invalid switches. An explicit path may scope a read but cannot activate a disabled workflow.
-- If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
+- Apply the effective mode in `skills/shared/TOOLS.md` before path selection.
 
 ### Legacy ultra marker-first boundary
 
 In Legacy AI Factory-only mode, classify the normalized project-relative plan entrypoint with `classifyLegacyPlanShape()` from `scripts/legacy-plan-migration.mjs` before companion discovery, verification-source selection, fix-plan creation, or any `status.yaml`/`fixes/*.md` write. Marker validation is first; known companion filenames are considered only after the classifier returns a classic shape.
 
 - For `ultra-valid`, stop all AIFHub companion logic and return the exact upstream handoff `/aif-fix <entrypoint>`. Do not create or synchronize a sibling `<plan-id>.md`, `task.md`, `context.md`, `rules.md`, `verify.md`, `status.yaml`, `explore.md`, or AIFHub fix artifact; upstream owns the complete marked bundle atomically.
-- For `ultra-invalid` or `collision`, fail closed before any write and report only bounded `shape`, safe `entrypoint`, and classifier `code` values.
-- For `classic-pair` or `classic-folder-only`, continue with the classic companion rules below. An unrelated directory is not a plan.
-- Diagnostics may include only `shape`, safe project-relative `entrypoint`, and `handoff`; never include marker bodies, phase contents, request/research bodies, credentials, raw stdout, or raw stderr.
+- Stop before any write on `ultra-invalid` or `collision`.
+- Continue only on `classic-pair` or `classic-folder-only`.
+- Apply the legacy classification safeguards in `skills/shared/TOOLS.md`.
 
 ### Fix re-review handoff
 
@@ -55,11 +55,10 @@ Resolve the policy from the AIFHub extension root; in an installed project it is
 
 When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-fix` applies selected QA findings for the active OpenSpec change.
 
-For plan content, read only the canonical OpenSpec artifacts listed below. Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
+For plan content, read only the canonical OpenSpec artifacts listed below.
+Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
 
 Use `buildFixContext(options)` from `scripts/openspec-execution-context.mjs` when available before editing implementation files. Treat the returned resolver diagnostics, canonical artifacts, QA evidence, generated rules, OpenSpec apply instructions, runtime paths, warnings, and errors as the machine-readable fix context. If the helper is unavailable, fall back to the explicit filesystem reads and runtime boundaries in this section.
-
-Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
 
 Resolve mode before the upstream fix-plan check. Never execute, delete or select `FIX_PLAN.md` in OpenSpec-native mode, even when present. Legacy handling stays upstream. With empty input, resolve the active change and list its actionable QA or review findings. Reuse an explicit selection, including a request to fix all in scope. Ask only if selection is unresolved. With no applicable findings, stop without edits. Return scope changes to `/aif-improve <change-id>` and unrelated work to planning.
 

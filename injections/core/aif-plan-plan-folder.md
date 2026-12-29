@@ -1,12 +1,13 @@
 ## AIFHub OpenSpec-Native Planning Override
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this block before the upstream `aif-plan` body. When any rule below conflicts with the base skill text, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### Goal
 
@@ -42,7 +43,8 @@ After mode/version checks permit planning, read research delegation and design a
 
 ### Executable task design
 
-After mode and target checks permit local planning/refinement, follow executable task design for new task breakdowns, wide migrations or unclear prerequisites. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-DESIGN.md`. Preserve current task identities and the existing bounded inline-verification migration; this guidance does not authorize restructuring an unrelated plan, tracker writes or an implementation runtime.
+After classification permits local work, read `.ai-factory/extensions/aifhub-extension/skills/shared/TASK-DESIGN.md`.
+Preserve task IDs and limit changes to the selected scope.
 
 ### MCP work-item-derived plan identity
 
@@ -109,8 +111,6 @@ For a newly planned canonical change, evaluate the reviewed task facts using the
 - Run `ai-factory aifhub-session-brief compile --change <change-id> --json` after canonical source/sync revisions settle. The helper owns only `.ai-factory/state/<change-id>/sdd/profile-decision.json` and `.ai-factory/state/<change-id>/context/session-brief.md` / `session-brief.json`; it never writes canonical content, QA, or generated rules. Keep credentials, provider transcripts, and hidden reasoning out of selected source sections. A successful compile proves context binding only; it does not satisfy a quality gate.
 - Return the current brief digest in the implementation handoff. If the context is blocked, report its `blocked_reasons` and `research_blockers` where present with the returned owner handoff. Missing/stale context returns to the planning owner. Recompile after later canonical edits. Do not silently retrofit SDD to existing unopted plans; they retain canonical filesystem fallback. If helpers are unavailable for a new or already opted-in SDD change, report the missing capability and return an owner handoff without using an unvalidated brief.
 
-Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
-
 Use canonical OpenSpec artifacts under `openspec/changes/<change-id>/`:
 
 - `openspec/changes/<change-id>/proposal.md`
@@ -124,7 +124,7 @@ If the task is docs/tooling-only and does not change product or workflow behavio
 
 When a behavior change removes the final requirement of a capability and the selected OpenSpec CLI is `>=1.8.0`, add native `retire_capabilities: true` to `openspec/changes/<change-id>/.openspec.yaml`, preserving the selected `schema` and other existing metadata. Do this only when the user's request explicitly authorizes capability retirement. Planning must not infer retirement merely because a `REMOVED` delta would leave the base capability empty. For an older supported CLI, record the required OpenSpec upgrade as a blocking archive prerequisite instead of writing unsupported retirement metadata.
 
-For OpenSpec 1.14.x–1.17.0 strict validation, keep ADDED requirement body text at most 500 characters (heading excluded); put examples and edge cases in scenarios, explanatory prose in proposal.md or design.md, and use durable requirement/scenario names. MODIFIED delta bodies and `## Purpose` have separate upstream rules. Do not add unsupported `.openspec.yaml` keys such as `skip_design`; preserve user metadata and explain unknown-key findings instead of stripping it. Keep delta prose inside recognized sections; valid lowercase `x-` metadata extensions are exempt since 1.14.2. Since 1.16.x strict validation, every `#### Scenario:` must author a `- **WHEN**` or `- **GIVEN**` trigger step and a `- **THEN**` outcome step (a GIVEN step satisfies the trigger side), delta content must stay inside the recognized sections ADDED/MODIFIED/REMOVED/RENAMED Requirements plus `## Purpose` (a real requirement under an unrecognized *Requirements-style delta section fails validation and archive refuses since 1.16.1, while a prose-only unknown section only warns as not-carried text), `openspec/config.yaml` must stay valid YAML (an unreadable config fails `validate` closed since 1.16.0), and requirement headers are always authored with a space (`### Requirement:`); closed `## Heading ##` forms remain accepted, not authoring bans.
+Use OpenSpec strict validation in `skills/shared/TASK-DESIGN.md` for deltas.
 
 #### Task Intake Normalization
 
@@ -161,16 +161,12 @@ For the exact invocation above, exit code `2` with the single stdout line `Plan 
 
 #### Optional requirement ambiguity lint (opt-in, advisory)
 
-- OpenSpec-native only; legacy classic mode never runs this scan. This scan never replaces `## Requirements Reconciliation`, requirement reconciliation gates, or the upstream conflict STOP semantics: a `suspected_requirement_revision_conflict` finding describes suspected ambiguity inside one presented requirement with exactly two source refs and never authorizes editing requirements or deciding for the owner. Cross-source plan-level conflicts stay with the reconciliation gate.
-- Run the scan only when the user enabled it (`aifhub.requirementLint.enabled: true`); never enable it automatically and skip it entirely without an explicit opt-in. Invoke only the installed command:
+OpenSpec only. Follow the optional requirement ambiguity lint in `skills/shared/TASK-DESIGN.md`.
+Run only with explicit `aifhub.requirementLint.enabled: true`. Preserve upstream reconciliation stops.
 
 ```bash
 ai-factory aifhub-requirement-lint --change <change-id> --enabled true --file <requirement-source> [--file <requirement-source> ...] --json
 ```
-
-- Scan only requirement sources the user or the planning context explicitly presented. Every finding cites an exact source ref and carries a proposed clarifying question: present that question to the user instead of answering it; never insert a numeric SLA, never rewrite the requirement text, never send questions automatically, and never edit canonical artifacts from the lint output.
-- A `none` result means nothing was found in the presented scope only; it is never a readiness, verification, or approval signal. When the lint is disabled or unavailable, or reports a failed, stale, abstained (`abstained: true` — the assessor declined, which is not a zero-findings result), or a coverage that is not `full` (partial or none — e.g. every presented source was missing) run, state `advisory scan was not performed` with the bounded reason and continue with unchanged planning behavior; this neither blocks nor unblocks a required gate.
-- Skip findings whose exact source refs were already surfaced by `## Requirements Reconciliation` or an upstream reconciliation gate instead of presenting them twice. When a reconciliation gate already stopped the workflow, a skipped or not-performed scan is not a no-problems signal.
 
 After preserving the raw request, normalize the task into these fields:
 
@@ -266,15 +262,8 @@ Graphify is optional supporting context for integration discovery before creatin
 Context7 is optional supporting documentation context for current library/API docs before creating or refining a canonical OpenSpec change.
 
 - This provider-specific boundary applies only when `selected_tools` includes Context7, or when reading already reviewed Context7 notes that exist in an allowed context path.
-- `/aif-plan full` may recommend that the user run Context7 manually outside AIFHub command ownership only when the selection output allows Context7, with commands such as `npx ctx7 library <name> <query>` and `npx ctx7 docs <libraryId> <query>`, or user-installed equivalents `ctx7 library <name> <query>` and `ctx7 docs <libraryId> <query>`.
-- `/aif-plan full` may read reviewed Context7 notes under `.ai-factory/references/context7/` and `.ai-factory/state/<change-id>/context7/`.
-- Missing Context7, missing Node.js runtime support, missing provider access, or missing reviewed notes is degraded context, not planning failure.
-- If the user already configured Context7 MCP, available tools may include `resolve-library-id` plus a docs retrieval tool named `get-library-docs` or `query-docs`; use them only as optional read-only documentation context.
-- Do not install `ctx7` or `@upstash/context7-mcp`, run `ctx7`, run `ctx7 setup`, add Context7 dependencies or manifest entries, add Context7 MCP templates to `extension.json`, mutate `.mcp.json`, `.cursor/mcp.json`, `.opencode.json`, agent rules, or agent skills, or start/register Context7 MCP automatically.
+- For Context7 first read `.ai-factory/extensions/aifhub-extension/skills/shared/CONTEXT7.md`.
 - Treat Context7 output as supporting context only; final `proposal.md`, `design.md`, `tasks.md`, and delta specs must remain source-grounded in direct repository evidence and canonical OpenSpec/source context.
-- Reviewed project-wide Context7 notes belong under `.ai-factory/references/context7/`; reviewed change-scoped Context7 notes belong under `.ai-factory/state/<change-id>/context7/`.
-- Do not import raw Context7 output, MCP transcripts, API responses, setup output, or generated provider configuration into `openspec/changes/<change-id>/`, `openspec/specs/`, `.ai-factory/rules/generated/`, or `.ai-factory/qa/<change-id>/`.
-- Do not persist `CONTEXT7_API_KEY`, API keys, tokens, raw authorization headers, credential helper output, private provider diagnostics, private backend diagnostics, or unreviewed sensitive output in `.ai-factory/`, `openspec/`, docs, runtime state, QA evidence, generated rules, or Context7 reference copies.
 
 #### Change ID policy
 
@@ -288,7 +277,7 @@ Context7 is optional supporting documentation context for current library/API do
 
 #### Ground planning in the target repository
 
-Before selecting or changing a capability, inventory accepted specs under `openspec/specs/**`, separately from active changes. Reuse each existing capability's exact path, including nested directories. Read relevant accepted specs in full, including scenarios, before deciding what is covered. If using the optional CLI, `openspec list --specs` inventories specs; plain `openspec list` inventories changes and cannot substitute for it. Filesystem discovery remains sufficient when the CLI is unavailable; this does not add Store selection or initialization authority.
+Apply the accepted spec inventory in `skills/shared/TOOLS.md` before capability selection.
 
 Before drafting `proposal.md`, `design.md`, `tasks.md`, or delta specs, read the relevant implementation, nearby tests, configuration, and project docs outside `openspec/`, alongside accepted specs and project context/rules. Keep this discovery read-only and proportional to the requested change; do it now rather than adding generic future tasks to explore the codebase.
 
@@ -377,7 +366,8 @@ Keep the upstream machine values for selected testing, development and commit se
 
 `tasks.md` must be a checkbox checklist:
 
-- For OpenSpec coverage, put the requirement name, implementation path and applicable test path on the same checkbox line as the completion check. Nested notes do not identify the task. Use the traceable example in `skills/shared/TASK-DESIGN.md`. When tests are disabled, record the actual manual check and flag any remaining coverage gap.
+- Follow `skills/shared/TASK-DESIGN.md` for OpenSpec traceability on the checkbox line.
+- With tests disabled, record manual checks and flag remaining coverage gaps.
 - Every task checkbox MUST state how completion will be verified: a test, command, observable behavior, or delivered artifact.
 - Keep that verification in the task description. Use a separate verification task only for broader integration or system behavior that spans multiple implementation tasks.
 
@@ -513,9 +503,7 @@ For explicit `/aif-plan ultra`, first require the shared stable AI Factory `>=2.
 When running in Codex app/CLI:
 
 - The planning stage (`/aif-plan full`, `/aif-improve`) should run in Codex Plan mode when structured clarifying questions are needed.
-- This skill may recommend Plan mode, but it does not attempt or promise to switch the Codex session mode. The user controls the mode.
-- In Codex Plan mode, use `request_user_input` only for 1-3 short questions.
-- In Codex Default mode, use an available host question tool if a question is needed. Otherwise ask in plain text. Never use the Plan-only `request_user_input` in Default mode.
-- If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions; do not fabricate unavailable tools or client actions.
-- In autonomous or subagent mode, do not ask interactive questions. Record assumptions and return blockers/open questions to the parent.
-- See `skills/shared/QUESTION-TOOL.md` for the full runtime question format mapping.
+- When the CLI or IDE runtime exposes a planning mode, the user controls the mode.
+- Follow `skills/shared/QUESTION-TOOL.md` and do not fabricate unavailable tools or client actions.
+- In Codex Default mode use an available question tool or plain text.
+- In autonomous or subagent mode return unresolved questions to the caller.
