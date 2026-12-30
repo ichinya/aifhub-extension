@@ -573,3 +573,29 @@ it('keeps the task-design example traceable without borrowing evidence from chil
   assert.ok(result.test_evidence.includes('tests/auth/login.test.ts'));
   assert.equal(result.status, 'covered');
 });
+
+it('R3 audit rejects a matrix copied from another change', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  await createChange(rootDir, 'another');
+  const matrix = await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth',
+    policy: 'strict', generatedRules: await createGeneratedRules(rootDir) });
+  await writeFixture(rootDir, '.ai-factory/qa/another/coverage.json', JSON.stringify(matrix));
+  const result = await readOpenSpecCoverageMatrix('another', { rootDir });
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some(d => d.code === 'coverage-change-id-mismatch'));
+});
+
+it('R3 audit invalidates a matrix after a delta spec is added or sources are omitted', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  const matrix = await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth',
+    policy: 'strict', generatedRules: await createGeneratedRules(rootDir) });
+  await writeOpenSpecCoverageMatrix('add-oauth', matrix, { rootDir });
+  const latest = () => readOpenSpecCoverageMatrix('add-oauth', { rootDir });
+  assert.equal((await latest()).stale, false);
+  await writeFixture(rootDir, 'openspec/changes/add-oauth/specs/added/spec.md', '# New delta\n');
+  assert.equal((await latest()).stale, true);
+  await writeOpenSpecCoverageMatrix('add-oauth', { ...matrix, sources: [] }, { rootDir });
+  assert.equal((await latest()).stale, true);
+});

@@ -10,7 +10,7 @@ const legacy = 'aifhub:\n  artifactProtocol: openspec\n';
 
 async function fixture(t, raw) {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'aifhub-config-migration-'));
-  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  t.after(() => rm(rootDir, { recursive: true, force: true, maxRetries: 3 }));
   const directory = path.join(rootDir, '.ai-factory');
   const file = path.join(directory, 'config.yaml');
   if (raw !== undefined) {
@@ -45,6 +45,18 @@ test('legacy preview preserves BOM, CRLF, comments and independent provider swit
   assert.equal((await migrateConfig({ rootDir, revision: preview.revision_sha256 })).status, 'applied');
   assert.equal(await readFile(file, 'utf8'), raw.replace('  artifactProtocol: "openspec" # selected',
     '  # selected\r\n  tools:\r\n    openspec: true\r\n    hlv: true\r\n    lekalo: false'));
+});
+
+test('R6 comment integration preserves a tab-separated legacy comment on migration', async (t) => {
+  const raw = '\uFEFFaifhub:\r\n  artifactProtocol: "openspec"\t# tools: later\towner\r\n';
+  const { rootDir, file } = await fixture(t, raw);
+  const preview = await migrateConfig({ rootDir });
+  assert.equal(preview.status, 'ready');
+  assert.equal(await readFile(file, 'utf8'), raw);
+  const result = await migrateConfig({ rootDir, revision: preview.revision_sha256 });
+  assert.equal(result.status, 'applied');
+  assert.equal(await readFile(file, 'utf8'),
+    '\uFEFFaifhub:\r\n  # tools: later\towner\r\n  tools:\r\n    openspec: true\r\n    hlv: false\r\n    lekalo: false\r\n');
 });
 
 test('an explicit matching map keeps existing raw paths and removes only the marker', async (t) => {

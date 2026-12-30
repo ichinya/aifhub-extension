@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureRuntimeGitignore } from './runtime-gitignore.mjs';
-import { evaluateQaBinding } from './qa-bound-evidence.mjs';
+import { evaluateQaBinding, qaFinalizationBlocker } from './qa-bound-evidence.mjs';
 import { providerDiagnostics, runProviders } from './aifhub-providers.mjs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -210,9 +210,10 @@ export async function buildOpenSpecDoneReadiness(options = {}) {
   const binding = await (options.evaluateQaManifest ?? evaluateQaBinding)({ ...options, rootDir,
     requirePublication: true, changeId: resolved.changeId, qaDir: toPosix(path.relative(rootDir, layout.qaPath)) });
   if (binding.enrolled) {
+    const blocker = qaFinalizationBlocker(binding);
     recordCheck(checks, diagnostics, checkResult({ check: 'qa_manifest',
-      level: binding.state === 'valid' ? 'pass' : 'fail', code: binding.code,
-      message: `QA manifest binding: ${binding.state}.`, value: binding,
+      level: blocker ? 'fail' : 'pass', code: blocker?.code ?? binding.code,
+      message: blocker?.message ?? `QA manifest binding: ${binding.state}.`, value: binding,
       suggestedNext: { command: `/aif-verify ${resolved.changeId}`, reason: 'refresh QA binding before finalization' } }));
   }
 

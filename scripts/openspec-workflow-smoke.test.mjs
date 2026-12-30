@@ -1,6 +1,7 @@
 // openspec-workflow-smoke.test.mjs - workflow smoke coverage for new project and add-feature flows
 import { execFile } from 'node:child_process';
 import { afterEach, describe, it } from 'node:test';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -340,7 +341,7 @@ async function writePassingCoverageEvidence(rootDir, changeId) {
       missing: 0,
       not_applicable: 0
     },
-    sources: [],
+    sources: await coverageSources(rootDir, changeId),
     stale: false,
     diagnostics: [],
     warnings: [],

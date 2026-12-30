@@ -47,9 +47,10 @@ async function requireReplaySource(check) {
   }
 }
 
-async function checkReplayRuns(s, projected, journal, remaining, origin) {
+async function checkPublicationRuns(s, projected, journal, remaining, origin, runs) {
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R5] publication inputs', remaining.length);
   const previous = journal.recovery?.runs ?? {};
-  for (const run of await catalogue(s)) {
+  for (const run of runs ?? await catalogue(s)) {
     if (origin && publicationRunKey(run) === publicationRunKey(origin)) continue;
     const reserved = reserves(run);
     if (!reserved && previous[publicationRunKey(run)] === digest(run)) continue;
@@ -265,7 +266,7 @@ async function progress(input, s, options, counters) {
   if (old) {
     if (old.state === 'prepared') requireValue(!pending.length && !h.runs.some(reserves), 'lifecycle-not-quiescent', true);
     return s.applyJournal(old, 'progress', true, async ({ remaining, projected }) => {
-      await checkReplayRuns(s, projected, old, remaining, run);
+      await checkPublicationRuns(s, projected, old, remaining, run);
       await requireReplaySource(async () => {
         const snapshot = await closedFresh(projected, run, s.freshness);
         if (old.recovery) requireValue(old.recovery.origin_digest === digest(run)
@@ -287,9 +288,11 @@ async function progress(input, s, options, counters) {
   }
   if (writes.length === 2) requireValue(same(parseExecutionTasks(writes[0][1]), parseExecutionTasks(writes[1][1])), 'classic-checklist-mismatch', true);
   await checkPublicationAdmission(s, source, run.scope, snapshot, writes);
-  const recovery = publicationRecovery(source, snapshot, await catalogue(s), run);
+  const runs = await catalogue(s);
+  const recovery = publicationRecovery(source, snapshot, runs, run);
   return s.publishLifecycle(input.change_id, 'progress', input.run_id, input, writes,
-    { ok: true, state: 'progress-applied', accepted, next_action: next('lifecycle-finalize', 'Finalization remains owned by /aif-done.'), authorizes: [] }, [], recovery);
+    { ok: true, state: 'progress-applied', accepted, next_action: next('lifecycle-finalize', 'Finalization remains owned by /aif-done.'), authorizes: [] }, [], recovery,
+    (journal, remaining) => checkPublicationRuns(s, s, journal, remaining, run, runs));
 }
 
 async function release(input, s, options, counters) {
@@ -349,7 +352,7 @@ async function finalize(input, s, options, counters) {
     requireValue(!pending.length && !h.runs.some(reserves), 'lifecycle-not-quiescent', true);
     requireValue(h.runs.every(r => r.owner === input.actor), 'actor-mismatch', true);
     return s.applyJournal(old, 'finalization', true, async ({ remaining, projected }) => {
-      await checkReplayRuns(s, projected, old, remaining);
+      await checkPublicationRuns(s, projected, old, remaining);
       await requireReplaySource(async () => {
         const binding = old.recovery;
         requireValue(binding, 'lifecycle-source-conflict', true);
@@ -452,7 +455,6 @@ async function finalize(input, s, options, counters) {
     if (!/^  - id:/.test(lines[i])) continue;
     const row = parseSimpleYaml(lines[i].trim().slice(2));
     if (row.id !== input.change_id) continue;
-    requireValue(flat(row.verification), 'unsupported-spec-index', true);
     matches.push(i);
   }
   requireValue(matches.length <= 1, 'unsupported-spec-index', true); const start = matches[0] ?? -1;
@@ -462,6 +464,9 @@ async function finalize(input, s, options, counters) {
     let probe = end;
     while (probe < sectionEnd && !lines[probe].trim()) probe++;
     requireValue(probe === sectionEnd || /^  - id:/.test(lines[probe]), 'unsupported-spec-index', true);
+    const existing = parseSimpleYaml(lines.slice(start, end).join('\n').replace(/^  - /, ''));
+    if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R10] flat verification', flat(existing.verification));
+    requireValue(flat(existing.verification), 'unsupported-spec-index', true);
     lines.splice(start, end - start); indexAfter = lines.join('\n');
   }
   // Insert inside specs, before any following top-level block such as stats.
@@ -499,9 +504,11 @@ async function finalize(input, s, options, counters) {
   add(statusPath, budget(Buffer.from(after)));
   const snapshot = await worktree(s, [], source.projections);
   await checkPublicationAdmission(s, source, [], snapshot, writes);
-  const recovery = publicationRecovery(source, snapshot, await catalogue(s));
+  const runs = await catalogue(s);
+  const recovery = publicationRecovery(source, snapshot, runs);
   return s.publishLifecycle(input.change_id, 'finalization', id, input, writes,
-    { ok: true, state: 'finalized', archive, authority: '/aif-done', next_action: null, authorizes: [] }, guards, recovery);
+    { ok: true, state: 'finalized', archive, authority: '/aif-done', next_action: null, authorizes: [] }, guards, recovery,
+    (journal, remaining) => checkPublicationRuns(s, s, journal, remaining, null, runs));
 }
 
 export async function lifecycleCommand(action, input, options = {}) {

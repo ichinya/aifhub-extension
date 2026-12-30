@@ -1,12 +1,13 @@
 import { after, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measure, measureEntrypoints, SOURCE_SURFACES } from './measure-entrypoints.mjs';
 import { inventoryPromptAssets, preservePromptAssets, finishPromptPreservation, recordPromptBaseline, validateInstalledPromptAssets } from './prompt-assets.mjs';
 import { PROMPT_REFERENCES, validatePromptReferences } from './prompt-reference-graph.mjs';
+import { buildCompositionBaseline } from './instruction-composition.mjs';
 import { compileSessionBrief } from './session-brief.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url)), roots = [];
@@ -187,4 +188,63 @@ it('fast compiler handoff needs neither full companions nor canonical reads or r
   assert.equal(result.owner_handoff, '/aif-implement planning/quick.md');
   assert.deepEqual(result.blocked_reasons, ['upstream_fast_handoff']);
   assert.deepEqual(await readdir(path.join(root, '.ai-factory')), ['config.yaml']);
+});
+
+it('R7 audit preserves one shared skill through a managed Claude link and rejects a redirected target', async () => {
+  const root = await fixture();
+  const from = '.claude/skills/aif-plan', shared = '.agents/skills/aif-plan';
+  const ledger = { agents: [{ id: 'claude', installedSkills: ['aif-plan'] }],
+    skillSymlinks: { links: { [from]: shared } } };
+  await put(root, '.ai-factory.json', JSON.stringify(ledger));
+  const content = await readFile(path.join(root, from, 'SKILL.md'), 'utf8') + 'local edit\n';
+  await put(root, from + '/SKILL.md', content);
+  const local = await preservePromptAssets(root);
+  await mkdir(path.dirname(path.join(root, shared)), { recursive: true });
+  await rename(path.join(root, from), path.join(root, shared));
+  const link = target => symlink(path.join(root, target), path.join(root, from),
+    process.platform === 'win32' ? 'junction' : 'dir');
+  await link(shared);
+  const preserved = await preservePromptAssets(root);
+  const paths = preserved.manifest.files.map(f => f.path);
+  assert.equal(paths.filter(p => p === shared + '/SKILL.md').length, 1);
+  assert.ok(!paths.includes(from + '/SKILL.md'));
+  const saved = path.join(root, path.dirname(preserved.manifestPath), 'preserve', shared, 'SKILL.md');
+  assert.equal(await readFile(saved, 'utf8'), content);
+  await finishPromptPreservation(root, local);
+  const incoming = local.manifest.files.find(f => f.path === from + '/SKILL.md');
+  assert.equal(incoming.incoming_sha256, incoming.installed_sha256);
+  await validateInstalledPromptAssets(root);
+  const baseline = await buildCompositionBaseline(root);
+  assert.equal(baseline.status, 'verified');
+  await rm(path.join(root, from));
+  await link('.codex/skills/aif-plan');
+  await assert.rejects(preservePromptAssets(root), /unsafe-prompt-asset/);
+  await assert.rejects(validateInstalledPromptAssets(root), /unsafe-prompt-asset/);
+  assert.notEqual((await buildCompositionBaseline(root)).status, 'verified');
+});
+
+it('R9 audit enforces selected skills per runtime while allowing a partial selection', async () => {
+  const root = await fixture();
+  const codex = { id: 'codex', installedSkills: ['aif-verify', 'aif-plan'] };
+  const save = () => put(root, '.ai-factory.json', JSON.stringify({
+    agents: [codex, { id: 'claude', installedSkills: ['aif-verify', 'aif-plan'] }]
+  }));
+  await save();
+  await rm(path.join(root, '.codex/skills/aif-plan/SKILL.md'));
+  await assert.rejects(validateInstalledPromptAssets(root), /missing-installed-injection-target/);
+  codex.installedSkills = ['aif-verify'];
+  await save();
+  await validateInstalledPromptAssets(root);
+  await rm(path.join(root, '.codex/skills/aif-mode/SKILL.md'));
+  await assert.rejects(validateInstalledPromptAssets(root), /missing-installed-skill/);
+});
+
+it('R9 audit rejects missing managed agent files for the declaring runtime', async () => {
+  const root = await fixture();
+  const name = 'aifhub-plan-polisher.toml';
+  await put(root, '.ai-factory.json', JSON.stringify({ agents: [
+    { id: 'codex', installedSkills: ['aif-plan'], installedAgentFiles: [name] }
+  ] }));
+  await rm(path.join(root, '.codex/agents', name));
+  await assert.rejects(validateInstalledPromptAssets(root), /missing-installed-agent/);
 });

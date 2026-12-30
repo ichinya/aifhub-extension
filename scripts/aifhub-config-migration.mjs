@@ -59,7 +59,7 @@ function prepareMigration(bytes) {
   if (!markers.length) return null;
   if (markers.length !== 1) return { code: 'invalid-legacy-marker' };
   const [{ line, index }] = markers;
-  const match = line.match(/^  artifactProtocol:[ ]*(['"]?)(openspec|ai-factory)\1(?:[ ]+(#[^\r\n]*))?[ ]*(\r?\n)?$/);
+  const match = line.match(/^  artifactProtocol:[ ]*(['"]?)(openspec|ai-factory)\1(?:[ \t]+(#[^\r\n]*))?[ ]*(\r?\n)?$/);
   if (!match) return { code: 'invalid-legacy-marker' };
   const [, , legacyMode, comment, terminator = ''] = match;
   if (legacyMode !== selection.mode) return { code: 'conflicting-modes' };

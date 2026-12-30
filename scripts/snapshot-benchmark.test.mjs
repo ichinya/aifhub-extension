@@ -10,6 +10,10 @@ import { capture, createFixture, isolatedEnvironment, manifest, restore, sha256,
 import { fakeRepository, helperWithGit } from './fixtures/snapshot-test.mjs';
 const catalog = JSON.parse(await fs.readFile(new URL('../benchmarks/snapshot/scenarios.json', import.meta.url), 'utf8'));
 const identity = { commit: 'a'.repeat(40), source: 'committed', modules: Object.fromEntries(ENTRYPOINTS.map(p => [p, 'b'.repeat(64)])) };
+test('snapshot generator digest matches the fixture used by the matrix', async () => {
+  const generator = await fs.readFile(new URL('../benchmarks/snapshot/fixture.mjs', import.meta.url));
+  assert.equal(catalog.generator_digest, sha256(generator));
+});
 test('full W/S/B/I/H/F/N catalog, closed schema and topology reject invalid inputs', () => {
   assert.deepEqual(validateCatalog(catalog), []);
   assert.deepEqual([...new Set(catalog.scenarios.map(s => s.family))].sort(), ['B', 'F', 'H', 'I', 'N', 'S', 'W']);
@@ -95,14 +99,18 @@ test(`real execution APIs drive harness operation ${id} without Git subprocesses
   const result = await operation(api, fixture, scenario);
   assert.ok(result); if (scenario.family === 'S' || scenario.family === 'B') assert.ok(result.version >= 3);
 });
-test('matrix retains NOTRUN-sandbox rows when fixture Git is unavailable', async t => {
+test('matrix retains the NOTRUN reason when fixture Git is unavailable', async t => {
   const arms = ['A0', 'A-first'].map(name => ({ name, root: path.resolve('.'), identity }));
+  let expectedCode;
   // A fixture probe is allowed only in owned temporary space. A working host exercises the full fixture below instead.
   try { const fixture = await createFixture(catalog.scenarios[0]); await fixture.cleanup(); return t.skip('Git available; sandbox-only branch not applicable'); }
-  catch (e) { if (e.code !== 'EPERM' && e.code !== 'ENOENT') throw e; }
+  catch (e) {
+    if (e.code !== 'EPERM' && e.code !== 'ENOENT') throw e;
+    expectedCode = e.code === 'EPERM' ? 'NOTRUN-sandbox' : 'fixture-unavailable';
+  }
   const result = await runMatrix({ arms, catalog, selected: [catalog.scenarios[0].id] });
   assert.equal(result.status, 'NOTRUN'); assert.equal(result.rows.length, 42);
-  assert.ok(result.rows.every(r => r.wall_ms === null && r.code === 'NOTRUN-sandbox'));
+  assert.ok(result.rows.every(r => r.wall_ms === null && r.code === expectedCode));
   assert.deepEqual(validateResults(result), []);
   const bad = structuredClone(result); bad.rows[0].wall_ms = 0; assert.notDeepEqual(validateResults(bad), []);
   const forged = structuredClone(result); forged.status = 'PASS';

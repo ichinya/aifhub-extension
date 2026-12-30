@@ -1,5 +1,6 @@
 // aif-artifact-sync.test.mjs - tests for AIFHub mode switching and artifact sync
 import { afterEach, describe, it } from 'node:test';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 import assert from 'node:assert/strict';
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -2256,7 +2257,7 @@ describe('doctor', () => {
         missing: 0,
         not_applicable: 0
       },
-      sources: [],
+      sources: await coverageSources(rootDir, 'beta'),
       stale: false,
       diagnostics: [],
       warnings: [],

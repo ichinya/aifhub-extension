@@ -1,5 +1,6 @@
 // handoff-gate-summary.test.mjs - tests for Handoff orchestration gate summary
 import { afterEach, describe, it } from 'node:test';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -78,6 +79,7 @@ async function writeCoverage(rootDir, changeId, status = 'warn') {
     schema_version: 1,
     change_id: changeId,
     status,
+    sources: await coverageSources(rootDir, changeId),
     blocking: status === 'fail',
     requirements: [],
     summary: { covered: 0, partial: 0, missing: 0, not_applicable: 0 },

@@ -1,5 +1,6 @@
 // openspec-done-finalizer.test.mjs - tests for OpenSpec done/finalization runtime
 import { afterEach, describe, it } from 'node:test';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 import assert from 'node:assert/strict';
 import { access, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -830,7 +831,7 @@ describe('OpenSpec done finalizer API', () => {
       })),
       ''
     ].join('\n'));
-    await writeFixture(rootDir, 'custom-qa/add-oauth/coverage.json', JSON.stringify(coverageMatrix(), null, 2));
+    await writeFixture(rootDir, 'custom-qa/add-oauth/coverage.json', JSON.stringify(coverageMatrix({ sources: await coverageSources(rootDir, 'add-oauth') }), null, 2));
     await createRuntimeEvidence(rootDir);
     await writeRulesGateEvidence(rootDir, 'add-oauth', 'pass', 'custom-qa');
 
@@ -1751,3 +1752,24 @@ describe('OpenSpec done finalizer API', () => {
     );
   });
 });
+
+for (const failAt of [1, 2]) {
+  it('R1 audit blocks mandatory security failure on binding read ' + failAt, async () => {
+    const rootDir = await createTempRoot();
+    await createOpenSpecChange(rootDir);
+    await createRuntimeEvidence(rootDir);
+    let observations = 0, archived = 0;
+    const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+      evaluateQaManifest: async () => {
+        const failed = ++observations >= failAt;
+        return { enrolled: true, state: 'valid', code: 'qa-binding-valid', affected_checks: [],
+          gates: { security: { status: failed ? 'fail' : 'pass' } }, failed_required_gates: failed ? ['security'] : [] };
+      },
+      archiveOpenSpecChange: async () => { archived++; return archiveResult(); }
+    }));
+    assert.equal(archived, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.readiness.blocking, failAt === 1);
+    assert.ok(result.errors.some(e => e.code === 'required-gate-failed'));
+  });
+}

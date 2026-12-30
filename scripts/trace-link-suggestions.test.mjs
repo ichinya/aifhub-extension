@@ -2796,15 +2796,20 @@ describe('trace-link-suggestions graph limits', () => {
         await writeFile(cap, `# Delta ${index}\n`, 'utf8');
       }
     };
+    // Measure the inventory limit independently of disk speed. Separate tests
+    // exercise the structural deadline and its not_run response.
+    const scan = () => runCommand(root, ['--change', changeId, '--enabled', 'true', '--json'], { now: () => 0 });
     await writeSpecs(100);
-    const exact = await runCommand(root, ['--change', changeId, '--enabled', 'true', '--json']);
+    const exact = await scan();
     assert.equal(exact.exitCode, 0);
+    assert.ok(exact.value.structural, JSON.stringify(exact.value.codes));
     assert.equal(exact.value.structural.scan.coverage, 'full', 'exactly 100 specs are a complete inventory (S1)');
     assert.equal(exact.value.structural.outcome, 'none');
     assert.deepEqual(exact.value.structural.scan.truncations, []);
     await writeSpecs(101);
-    const overflow = await runCommand(root, ['--change', changeId, '--enabled', 'true', '--json']);
+    const overflow = await scan();
     assert.equal(overflow.exitCode, 0);
+    assert.ok(overflow.value.structural, JSON.stringify(overflow.value.codes));
     assert.equal(overflow.value.structural.scan.coverage, 'partial');
     assert.ok(overflow.value.diagnostics.some((entry) => entry.code === 'delta-spec-inventory-truncated'));
     assert.deepEqual(overflow.value.structural.scan.truncations, ['delta-spec-inventory-truncated']);

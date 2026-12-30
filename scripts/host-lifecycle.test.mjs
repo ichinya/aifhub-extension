@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
-import { readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliveryProject } from './fixtures/delivery-project.mjs';
@@ -539,13 +539,16 @@ for (const mode of ['openspec', 'classic']) test(`AC5: prepared progress replay 
   const f = await single(t, { mode }); await f.close();
   await addSecondPlan(f, mode);
   const second = f.start({ change_id: 'second', run_id: 'second-run', scope: ['src/b.js'] });
-  assert.equal((await f.call('start', second)).lifecycle, 'active');
   await assert.rejects(f.call('lifecycle-progress', runInput, { failpoint: name => {
     if (name === 'lifecycle-after-journal') throw new Error('prepared progress');
   } }), /prepared progress/);
   const journal = lifecyclePaths('work', 'progress', 'run-1').journal;
   const checklist = mode === 'classic' ? `${f.plans}/work/task.md` : 'openspec/changes/work/tasks.md';
   const published = await f.get(journal), unchecked = await f.get(checklist);
+  // Recreate a journal prepared before the competing run was admitted.
+  await rm(path.join(f.root, journal));
+  assert.equal((await f.call('start', second)).lifecycle, 'active');
+  await f.put(journal, published);
   const outcome = await f.call('lifecycle-progress', runInput);
   if (mode === 'openspec') {
     assert.equal(outcome.code, 'lifecycle-not-quiescent');
@@ -569,11 +572,15 @@ async function prepareClassicArchiveFixture(t, plans = 'plans') {
 test('AC5: prepared classic finalization refuses replay over a run using shared specs', async t => {
   const f = await prepareClassicArchiveFixture(t);
   await addSecondPlan(f, 'classic');
-  assert.equal((await f.call('start', f.start({ change_id: 'second', scope: ['src/b.js'] }))).lifecycle, 'active');
   const input = { change_id: 'work', actor: 'parent', spec: '# Spec\n' };
   await assert.rejects(f.call('lifecycle-finalize', input, { failpoint: name => {
     if (name === 'lifecycle-after-journal') throw new Error('prepared archive');
   } }), /prepared archive/);
+  const journal = lifecyclePaths('work', 'finalization', 'finalize').journal;
+  const prepared = await f.get(journal);
+  await rm(path.join(f.root, journal));
+  assert.equal((await f.call('start', f.start({ change_id: 'second', scope: ['src/b.js'] }))).lifecycle, 'active');
+  await f.put(journal, prepared);
   const before = await f.snapshot();
   assert.equal((await f.call('lifecycle-finalize', input)).code, 'lifecycle-not-quiescent');
   assert.deepEqual(await f.snapshot(), before);
@@ -1007,4 +1014,46 @@ test('AC6: release validation is additive; new modules do not import semantic or
   // Included in the release 1.8.2 provenance manifest (closes the #231 deferral).
   assert.match(provenance, /'scripts\/host-lifecycle\.mjs', 'scripts\/host-lifecycle-store\.mjs'/);
   assert.ok((await readdir(new URL('.', import.meta.url))).includes('host-lifecycle.test.mjs'));
+});
+
+test('R5 audit fresh finalization protects shared inputs before creating a journal', async t => {
+  const f = await prepareClassicArchiveFixture(t);
+  await addSecondPlan(f, 'classic');
+  assert.equal((await f.call('start', f.start({ change_id: 'second', scope: ['src/b.js'] }))).lifecycle, 'active');
+  // Include the lock parent so the snapshot detects any published files.
+  await mkdir(path.join(f.root, '.ai-factory/state/work/execution'), { recursive: true });
+  const before = await f.snapshot();
+  const outcome = await f.call('lifecycle-finalize', { change_id: 'work', actor: 'parent', spec: '# Spec\n' });
+  assert.equal(outcome.code, 'lifecycle-not-quiescent');
+  assert.deepEqual(await f.snapshot(), before);
+});
+
+for (const mode of ['openspec', 'classic']) test(`R5 audit fresh ${mode} progress checks other active inputs`, async t => {
+  const f = await single(t, { mode });
+  await f.close();
+  await addSecondPlan(f, mode);
+  const second = f.start({ change_id: 'second', run_id: 'second-run', scope: ['src/b.js'] });
+  assert.equal((await f.call('start', second)).lifecycle, 'active');
+  const checklist = 'openspec/changes/work/tasks.md';
+  const before = mode === 'openspec' ? await f.get(checklist) : null;
+  const result = await f.call('lifecycle-progress', runInput);
+  if (mode === 'openspec') {
+    assert.equal(result.code, 'lifecycle-not-quiescent');
+    assert.equal(await f.get(checklist), before);
+    await assert.rejects(f.get(lifecyclePaths('work', 'progress', 'run-1').journal), { code: 'ENOENT' });
+  } else {
+    assert.equal(result.state, 'progress-applied');
+    assert.equal((await f.call('resume', { change_id: 'second', run_id: 'second-run' })).resumable, true);
+  }
+});
+
+test('R10 audit rejects a flow verification in the entry being replaced without writes', async t => {
+  const f = await prepareClassicArchiveFixture(t);
+  await f.put('.ai-factory/specs/index.yaml', 'specs:\n  - id: work\n    title: work\n    verification: {verdict: pass}\n');
+  // Include the lock parent so the snapshot detects any published files.
+  await mkdir(path.join(f.root, '.ai-factory/state/work/execution'), { recursive: true });
+  const before = await f.snapshot();
+  const result = await f.call('lifecycle-finalize', { change_id: 'work', actor: 'parent', spec: '# Spec\n' });
+  assert.equal(result.code, 'unsupported-spec-index');
+  assert.deepEqual(await f.snapshot(), before);
 });

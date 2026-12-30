@@ -466,7 +466,7 @@ Compare API возвращает усечённую статистику (`+0/-0
 | Material surface | Факты | Вердикт |
 |---|---|---|
 | `schemas/extension.schema.json` | blob `a82b8a0b…` → `a3d42681f43f644c4f01d2daf80e56a01d1893aa` (8394 bytes); дельта аддитивна: optional `toolPermissions` (Claude Code-only), optional `agents[].homeSkillsDir`; текущий extension.json валиден против новой схемы | **adapter** (byte-sync + перепин; поле в манифесте не объявляется) |
-| `src/core/config.ts` (+11/−2) | `useSymlinks`, `skillSymlinks`; windsurf `.windsurf/skills` legacy default | **no-op** (наш runtime-скоуп codex+claude) |
+| `src/core/config.ts` (+11/−2) | `useSymlinks`, `skillSymlinks`, каталог `.windsurf/skills` | **adapter**. При обновлении Claude с `--symlinks` до материализации копий учитываем только прямые ссылки из `skillSymlinks.links` для установленного навыка на `.agents/skills/<имя>`. Сохраняем общую копию один раз. Подменённые цели блокируют обновление. |
 | `src/core/extension-ops.ts` (+23) | `applyExtensionToolPermissions`/`removeExtensionToolPermissions`; `resolveSkillTargets` select-option | **no-op** (нет деклараций `toolPermissions`) |
 | `src/core/extensions.ts` (+30) | парсинг/валидация `toolPermissions`, `homeSkillsDir` | **no-op** (поле не объявляется) |
 | `src/core/installer.ts` (+104) | `includeRequiredSkills`, `assertRequiredSkillTargetsSafe` (required-skill safety) | **retain** (поведенческая ре-проверка через smoke/core-matrix) |

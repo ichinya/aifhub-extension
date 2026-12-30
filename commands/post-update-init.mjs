@@ -5,8 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInstalledScript } from './run-installed-script.mjs';
 import { HELPER_MODULES, helperBaseline, helperBytes, sha256 } from '../scripts/execution-provenance.mjs';
-import { preservePromptAssets, finishPromptPreservation, validateInstalledPromptAssets, recordPromptBaseline } from '../scripts/prompt-assets.mjs';
-import { rebaseCompositions } from '../scripts/instruction-composition.mjs';
+import { preservePromptAssets, finishPromptPreservation } from '../scripts/prompt-assets.mjs';
 
 const registered = new WeakSet();
 const EXTENSION_NAME = 'aifhub-extension';
@@ -56,9 +55,26 @@ export function registerPostUpdateInit(program, moduleUrl, options = {}) {
     }
     const strictHandoff = (state.preservation || state.promptPreservation) && processLike.env?.AIFHUB_UPDATE_STRICT === '1';
     if (Number(processLike.exitCode ?? 0) !== 0) return;
+    let hasPrompts = false;
+    async function runPromptPhase(phase) {
+      if (processLike.cwd() !== state.rootDir || !await installedProject(state.rootDir, moduleUrl)) throw new Error('invalid-update-root');
+      const script = path.resolve(state.rootDir, '.ai-factory', 'extensions', EXTENSION_NAME, 'scripts', 'post-update-prompts.mjs');
+      const info = await lstat(script);
+      if (!info.isFile() || info.nlink !== 1 || path.resolve(await realpath(script)) !== script) throw new Error('unsafe-prompt-runner');
+      const code = await run('../scripts/post-update-prompts.mjs', [phase], moduleUrl, { processLike });
+      if (code !== 0) throw new Error('prompt-phase-failed');
+    }
     try {
-      const installedManifest = await readFile(path.join(state.rootDir, '.ai-factory/extensions', EXTENSION_NAME, 'extension.json'), 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-      if (installedManifest !== null) await validateInstalledPromptAssets(state.rootDir);
+      const file = path.join(state.rootDir, '.ai-factory/extensions', EXTENSION_NAME, 'extension.json');
+      const info = await lstat(file).catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (info && (!info.isFile() || info.nlink !== 1 || path.resolve(await realpath(file)) !== file)) throw new Error('unsafe-installed-manifest');
+      const manifest = info ? JSON.parse(await readFile(file, 'utf8')) : null;
+      // Older helper-only installations do not publish prompts.
+      hasPrompts = Boolean(manifest?.injections?.length || manifest?.skills?.length || manifest?.agentFiles?.length);
+      if (hasPrompts) await runPromptPhase('validate');
     } catch {
       processLike.exitCode = 1;
       processLike.stderr.write('AIFHub: installed prompt marker/reference validation failed; update is incomplete. Preserved local edits remain under .ai-factory/state/extension-prompt-updates. Repair extension delivery and retry.\n');
@@ -80,20 +96,7 @@ export function registerPostUpdateInit(program, moduleUrl, options = {}) {
         processLike.exitCode = code;
         throw new Error('initialization_failed');
       }
-      await recordPromptBaseline(state.rootDir);
-      // Composition rebasing (#252): every change directory that already owns
-      // a compositions namespace gets a fresh immutable baseline index after
-      // the update; the previous index files stay addressable and bindings
-      // against them read stale until recompiled. Advisory: a rebasing failure
-      // is reported, not escalated to an update failure.
-      try {
-        const rebased = await rebaseCompositions(state.rootDir);
-        for (const entry of rebased) {
-          processLike.stdout.write(`AIFHub: rebased instruction composition baseline for ${entry.change_id} (index ${entry.status === 'unavailable' ? `unavailable: ${entry.degradation}` : entry.index_digest}).\n`);
-        }
-      } catch (error) {
-        processLike.stderr.write(`AIFHub: composition baseline rebasing failed (${error?.code ?? error?.message ?? 'unknown'}); existing bindings stay pinned to their previous index. Run ai-factory aifhub-session-brief compile per change to rebuild.\n`);
-      }
+      if (hasPrompts) await runPromptPhase('baseline');
     } catch {
       if (Number(processLike.exitCode ?? 0) === 0) processLike.exitCode = 1;
       processLike.stderr.write('AIFHub: post-update initialization failed. Resolve the setup error and retry ai-factory aifhub-mode init --json.\n');

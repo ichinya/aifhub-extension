@@ -14,7 +14,7 @@ import path from 'node:path';
 import { canonical, digest, identifier, portablePath, requireValue, storeFor, WorkflowError } from './workflow-state-store.mjs';
 import { jsonValue } from './qa-manifest-store.mjs';
 import { PROMPT_REFERENCES, PROMPT_SUPPORT } from './prompt-reference-graph.mjs';
-import { injectionMarkerPair, ledgerRuntimeDirs, publishedInjectionBlock, readInstallation } from './prompt-assets.mjs';
+import { injectionMarkerPair, ledgerRuntimeDirs, publishedInjectionBlock, publishedSkillDir, readInstallation } from './prompt-assets.mjs';
 
 export const COMPOSITION_SCHEMA = 'aifhub.instruction_composition.v1';
 export const COMPOSITION_INDEX_SCHEMA = 'aifhub.instruction_composition_index.v1';
@@ -159,7 +159,7 @@ function requiredReferenceTargets(runtimeIdValue) {
   return Object.freeze([...targets, ...worker]);
 }
 
-async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs) {
+async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs, installation) {
   const components = [], missing = [], injectionEntries = [], contextOrder = [], selectedReferences = [];
   let totalBytes = 0;
   const skillsRoot = dirs.skillsDir, agentsRoot = dirs.agentsDir;
@@ -182,8 +182,17 @@ async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs) 
     missing.push({ path: relative, role, reason });
     return null;
   }
+  // Retain the runtime's logical paths in the manifest. Only the bounded
+  // reader uses the verified physical target of a registered skill link.
+  const skillDirs = new Map();
+  async function readPublished(relative) {
+    if (!relative.startsWith(skillsRoot + '/')) return readBounded(root, relative);
+    const [target, ...tail] = relative.slice(skillsRoot.length + 1).split('/');
+    const physical = skillDirs.get(target);
+    return physical ? readBounded(root, [physical, ...tail].join('/')) : { code: 'unsafe' };
+  }
   async function component(relative, role) {
-    const found = await readBounded(root, relative);
+    const found = await readPublished(relative);
     if (found.code) { markMissing(relative, role, found.code); return null; }
     return addComponent(relative, found.data, role);
   }
@@ -212,6 +221,10 @@ async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs) 
   ])].sort(compareStrings);
   requireValue(skillTargets.every(target => /^[\w-]+$/.test(target)), 'unsafe-composition-manifest');
   for (const target of skillTargets) {
+    try { skillDirs.set(target, await publishedSkillDir(root, installation, runtimeIdValue, skillsRoot, target)); }
+    catch (error) {
+      if (error.message !== 'unsafe-prompt-asset' && error.code !== 'ENOENT') throw error;
+    }
     await component(`${skillsRoot}/${target}/SKILL.md`, 'runtime_skill_entrypoint');
     // Published per-skill reference copies are observed inventory, not required.
     for (const [, targets] of Object.entries(PROMPT_REFERENCES)) {
@@ -233,7 +246,7 @@ async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs) 
   for (const { injection, declared_index } of declaredInjections) {
     await component(extensionSourceOf(injection), 'extension_injection_source');
     const published = `${skillsRoot}/${injection.target}/SKILL.md`;
-    const found = await readBounded(root, published);
+    const found = await readPublished(published);
     if (found.code) { markMissing(published, injection.position === 'prepend' ? 'runtime_injection_prepend' : 'runtime_injection_append', found.code); continue; }
     let block;
     try { block = publishedInjectionBlock(found.data.toString('utf8'), injection.target, injection.position); }
@@ -366,7 +379,7 @@ export async function buildCompositionBaseline(rootDir = process.cwd()) {
     catch { return unavailable('invalid-installed-layout'); }
     const manifests = [];
     for (const runtime of runtimes.slice().sort(compareStrings)) {
-      const collected = await collectRuntimeComposition(root, extension, runtime, dirs[runtime]);
+      const collected = await collectRuntimeComposition(root, extension, runtime, dirs[runtime], installation);
       manifests.push({ runtime_id: runtime, payload: collected.payload, status: collected.status, manifest_digest: digest(collected.payload) });
     }
     const index = {

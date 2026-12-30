@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { readProviderFile } from './provider-files.mjs';
-import { parseToolConfig } from './tool-config.mjs';
+import { parseToolConfig, toolConfigLines } from './tool-config.mjs';
 
 export const PROVIDER_KINDS = Object.freeze({ hlv: 'validation', lekalo: 'semantic_model' });
 export const PROVIDER_PHASES = Object.freeze(['implement', 'verify', 'done']);
@@ -19,9 +19,7 @@ export function parseProviderConfig(raw) {
 }
 
 function parseProviderSettings(raw) {
-  const lines = String(raw).replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim() && !line.trimStart().startsWith('#'));
-  if (lines[0] === '---') lines.shift();
-  if (lines.at(-1) === '...') lines.pop();
+  const lines = toolConfigLines(raw);
   if (lines.some((line) => /^["']aifhub["']|^<<\s*:|^\{|^---|^\.\.\.|^%/.test(line))) throw new Error('unsupported_config');
   const hubs = lines.map((line, index) => /^aifhub\s*:/.test(line) ? index : -1).filter((index) => index >= 0);
   if (hubs.length > 1) throw new Error('duplicate_aifhub');
@@ -30,7 +28,7 @@ function parseProviderSettings(raw) {
     return {};
   }
   const start = hubs[0];
-  if (!/^aifhub:\s*(?:#.*)?$/.test(lines[start])) throw new Error('unsupported_aifhub');
+  if (!/^aifhub: *$/.test(lines[start])) throw new Error('unsupported_aifhub');
   const endOffset = lines.slice(start + 1).findIndex((line) => /^\S/.test(line));
   const hub = lines.slice(start + 1, endOffset < 0 ? undefined : start + 1 + endOffset);
   if (hub.some((line) => /\t|^  <<\s*:|^  ["']/.test(line))) throw new Error('unsupported_aifhub');
@@ -45,7 +43,7 @@ function parseProviderSettings(raw) {
     if (hub[index + 1] && /^    /.test(hub[index + 1])) throw new Error('invalid_empty_mapping');
     return {};
   }
-  if (!/^  providers:\s*(?:#.*)?$/.test(hub[index])) throw new Error('unsupported_providers');
+  if (!/^  providers: *$/.test(hub[index])) throw new Error('unsupported_providers');
   const next = hub.slice(index + 1).findIndex((line) => /^  \S/.test(line));
   const body = hub.slice(index + 1, next < 0 ? undefined : index + 1 + next);
   const result = Object.create(null);
@@ -53,14 +51,14 @@ function parseProviderSettings(raw) {
   let list;
   for (const line of body) {
     let match;
-    if ((match = line.match(/^    ([a-z][a-z0-9_]*):\s*(?:#.*)?$/))) {
+    if ((match = line.match(/^    ([a-z][a-z0-9_]*): *$/))) {
       if (Object.hasOwn(result, match[1])) throw new Error('duplicate_provider');
       provider = Object.create(null);
       result[match[1]] = provider;
       list = null;
     } else if ((match = line.match(/^      ([a-zA-Z][a-zA-Z0-9]*):\s*(.*?)\s*$/))) {
       if (!provider || Object.hasOwn(provider, match[1])) throw new Error('duplicate_or_missing_provider');
-      const value = match[2].replace(/\s+#.*$/, '');
+      const value = match[2];
       if (match[1] === 'phases' && !value) {
         list = [];
         provider.phases = list;
@@ -68,7 +66,7 @@ function parseProviderSettings(raw) {
         list = null;
         provider[match[1]] = scalar(value);
       }
-    } else if ((match = line.match(/^        -\s+([a-z]+)\s*(?:#.*)?$/)) && list) {
+    } else if ((match = line.match(/^        -\s+([a-z]+) *$/)) && list) {
       list.push(match[1]);
     } else throw new Error('unsupported_provider_yaml');
   }
