@@ -2352,3 +2352,31 @@ describe('OpenSpec-native prompt asset contract', () => {
     }
   });
 });
+
+it('PR328-R10-provider opt-in guidance follows the actual legacy fallback and explicit overrides', async () => {
+  const { parseProviderConfig } = await import('./provider-policy.mjs');
+  for (const provider of ['hlv', 'lekalo']) {
+    const legacy = 'aifhub:\n  providers:\n    ' + provider + ':\n      enable: true\n';
+    assert.equal(parseProviderConfig(legacy)[provider].enable, true);
+    assert.equal(parseProviderConfig(legacy + '  tools: {}')[provider].enable, false);
+    assert.equal(parseProviderConfig(legacy + '  tools:\n    ' + provider + ': false')[provider].enable, false);
+  }
+  for (const file of ['skills/shared/TOOLS.md', 'injections/core/aif-verify-plan-folder.md']) {
+    const text = await readFile(join(REPO_ROOT, file), 'utf8');
+    assert.doesNotMatch(text, /enable` flags do not turn tools on/);
+    assert.match(text, /only when `aifhub\.tools` is absent[^.]*`enable`/i, file);
+    assert.match(text, /explicit[^.]*omitted[^.]*false/i, file);
+  }
+});
+
+it('PR328-R11-planning and implementation agree on permitted no-test work', async () => {
+  const plan = await readFile(join(REPO_ROOT, 'injections/core/aif-plan-plan-folder.md'), 'utf8');
+  const implement = await readFile(join(REPO_ROOT, 'injections/references/aif-implement/openspec-native.md'), 'utf8');
+  assert.doesNotMatch(plan, /test-first requirement applies wherever a useful automated check exists/);
+  assert.match(plan, /test-first[^.]*tests are enabled/i);
+  for (const text of [plan, implement]) {
+    assert.match(text, /user-authorized no-test work/i);
+    assert.match(text, /project-required tests/i);
+    assert.match(text, /fallbackDecision[^.]*non-test verification/);
+  }
+});

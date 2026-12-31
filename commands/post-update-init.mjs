@@ -1,6 +1,8 @@
 // AI Factory exposes Commander registration, but no manifest post-update hook.
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInstalledScript } from './run-installed-script.mjs';
@@ -56,10 +58,19 @@ export function registerPostUpdateInit(program, moduleUrl, options = {}) {
     const strictHandoff = (state.preservation || state.promptPreservation) && processLike.env?.AIFHUB_UPDATE_STRICT === '1';
     if (Number(processLike.exitCode ?? 0) !== 0) return;
     let hasPrompts = false;
+    let legacyPrompts = false;
     async function runPromptPhase(phase) {
       if (processLike.cwd() !== state.rootDir || !await installedProject(state.rootDir, moduleUrl)) throw new Error('invalid-update-root');
       const script = path.resolve(state.rootDir, '.ai-factory', 'extensions', EXTENSION_NAME, 'scripts', 'post-update-prompts.mjs');
-      const info = await lstat(script);
+      const info = await lstat(script).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (!info) {
+        if (phase === 'validate') legacyPrompts = await hasInlinePromptHook(path.dirname(path.dirname(script)));
+        if (!legacyPrompts) throw new Error('missing-prompt-runner');
+        return runLegacyPromptPhase(path.dirname(script), phase, processLike);
+      }
       if (!info.isFile() || info.nlink !== 1 || path.resolve(await realpath(script)) !== script) throw new Error('unsafe-prompt-runner');
       const code = await run('../scripts/post-update-prompts.mjs', [phase], moduleUrl, { processLike });
       if (code !== 0) throw new Error('prompt-phase-failed');
@@ -103,6 +114,42 @@ export function registerPostUpdateInit(program, moduleUrl, options = {}) {
     }
     if (strictHandoff && Number(processLike.exitCode ?? 0) === 0) processLike.exitCode = 1;
   });
+}
+
+// The pre-runner release and the first runner release share a version. Only
+// accept the older hook's explicit inline contract, never a broken new runner.
+async function hasInlinePromptHook(extension) {
+  const file = path.join(extension, 'commands/post-update-init.mjs');
+  const info = await lstat(file);
+  if (!info.isFile() || info.nlink !== 1 || await realpath(file) !== file) return false;
+  const source = await readFile(file, 'utf8');
+  return !source.includes('post-update-prompts.mjs')
+    && source.includes('await validateInstalledPromptAssets(state.rootDir)')
+    && source.includes('await recordPromptBaseline(state.rootDir)');
+}
+
+// Use a fresh module graph for each phase, just like the modern runner.
+// The program is constant. No project path or manifest data is executable text.
+async function runLegacyPromptPhase(scripts, phase, processLike) {
+  for (const name of ['prompt-assets.mjs', 'instruction-composition.mjs']) {
+    const file = path.join(scripts, name);
+    const info = await lstat(file);
+    if (!info.isFile() || info.nlink !== 1 || await realpath(file) !== file) throw new Error('unsafe-legacy-prompts');
+  }
+  if (processLike.env?.LOG_LEVEL === 'debug') processLike.stdout.write('[FIX:R6] legacy prompts ' + phase + '\n');
+  const program = `
+    import { validateInstalledPromptAssets, recordPromptBaseline } from './prompt-assets.mjs';
+    import { rebaseCompositions } from './instruction-composition.mjs';
+    const [root, phase] = process.argv.slice(1);
+    if (phase === 'validate') await validateInstalledPromptAssets(root);
+    else {
+      await recordPromptBaseline(root);
+      try { await rebaseCompositions(root); } catch { console.log('PROMPT_REBASE_FAILED'); }
+    }`;
+  const { stdout } = await promisify(execFile)(processLike.execPath,
+    ['--input-type=module', '--eval', program, '--', processLike.cwd(), phase],
+    { cwd: scripts, env: processLike.env, windowsHide: true });
+  if (stdout.includes('PROMPT_REBASE_FAILED')) processLike.stderr.write('PROMPT_REBASE_FAILED\n');
 }
 
 async function ensureDirectory(rootDir, relative) {

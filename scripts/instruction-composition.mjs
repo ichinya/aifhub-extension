@@ -14,7 +14,7 @@ import path from 'node:path';
 import { canonical, digest, identifier, portablePath, requireValue, storeFor, WorkflowError } from './workflow-state-store.mjs';
 import { jsonValue } from './qa-manifest-store.mjs';
 import { PROMPT_REFERENCES, PROMPT_SUPPORT } from './prompt-reference-graph.mjs';
-import { injectionMarkerPair, ledgerRuntimeDirs, publishedInjectionBlock, publishedSkillDir, readInstallation } from './prompt-assets.mjs';
+import { injectionMarkerPair, ledgerRuntimeDirs, publishedInjectionBlock, publishedSkillDir, readInstallation, selectedSkills } from './prompt-assets.mjs';
 
 export const COMPOSITION_SCHEMA = 'aifhub.instruction_composition.v1';
 export const COMPOSITION_INDEX_SCHEMA = 'aifhub.instruction_composition_index.v1';
@@ -215,9 +215,13 @@ async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs, 
   const injections = [...(extension.injections ?? [])];
   requireValue(injections.every(injection => injection && typeof injection === 'object' && !Array.isArray(injection)
     && /^[\w-]+$/.test(String(injection?.target)) && ['prepend', 'append'].includes(injection?.position)), 'unsafe-composition-manifest');
+  const selected = selectedSkills(installation, runtimeIdValue);
+  const declaredInjections = injections.map((injection, declared_index) => ({ injection, declared_index }))
+    .filter(({ injection }) => !selected || selected.has(injection.target));
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R5] active injections', declaredInjections.length);
   const skillTargets = [...new Set([
     ...(extension.skills ?? []).map(skill => path.posix.basename(String(skill ?? ''))),
-    ...injections.map(injection => String(injection.target)),
+    ...declaredInjections.map(({ injection }) => String(injection.target)),
   ])].sort(compareStrings);
   requireValue(skillTargets.every(target => /^[\w-]+$/.test(target)), 'unsafe-composition-manifest');
   for (const target of skillTargets) {
@@ -239,8 +243,7 @@ async function collectRuntimeComposition(root, extension, runtimeIdValue, dirs, 
     .map(agent => String(agent?.target)).sort(compareStrings);
   requireValue(agentTargets.every(target => /^[\w.-]+$/.test(target)), 'unsafe-composition-manifest');
   for (const target of agentTargets) await component(`${agentsRoot}/${target}`, 'runtime_agent_entrypoint');
-  const declaredInjections = injections.map((injection, declared_index) => ({ injection, declared_index }))
-    .sort((a, b) => compareStrings(String(a.injection.target), String(b.injection.target))
+  declaredInjections.sort((a, b) => compareStrings(String(a.injection.target), String(b.injection.target))
       || compareStrings(String(a.injection.position), String(b.injection.position)) || a.declared_index - b.declared_index);
   const extensionSourceOf = injection => `${EXTENSION_ROOT}/${String(injection.file).replace(/^\.\//, '')}`;
   for (const { injection, declared_index } of declaredInjections) {
@@ -702,6 +705,32 @@ export async function recordCompositionConsumption(rootDir, changeId, input) {
     if (reasons.length < 90) reasons.push(reason);
     else if (reasons.length === 90) reasons.push('reasons-truncated');
   };
+  // Resolve only the declared runtime skill directory. The store still
+  // checks every physical path component and the manifest stays logical.
+  let installation, skillsDir;
+  try {
+    installation = await readInstallation(rootDir);
+    skillsDir = ledgerRuntimeDirs(installation, [runtimeIdValue])[runtimeIdValue].skillsDir;
+  } catch {
+    // An unreadable ledger cannot authorize a directory redirect.
+    skillsDir = null;
+  }
+  async function readComponent(component) {
+    const { path: relative, role } = component;
+    if (role !== 'runtime_skill_entrypoint' && role !== 'runtime_reference' && !INJECTION_BLOCK_ROLES.includes(role)) {
+      return store.readLeaf(relative);
+    }
+    if (!skillsDir || !relative.startsWith(skillsDir + '/')) return null;
+    const [target, ...tail] = relative.slice(skillsDir.length + 1).split('/');
+    try {
+      const physical = await publishedSkillDir(rootDir, installation, runtimeIdValue, skillsDir, target);
+      return store.readLeaf([physical, ...tail].join('/'));
+    } catch (error) {
+      if (error.message !== 'unsafe-prompt-asset' && error.code !== 'ENOENT') throw error;
+      if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R4] skill link no longer matches');
+      return null;
+    }
+  }
   const rehash = [];
   let freshness = 'pass';
   const markerFor = component => prepared.injection_order?.find(entry => entry.component_index === prepared.components.indexOf(component)
@@ -709,7 +738,7 @@ export async function recordCompositionConsumption(rootDir, changeId, input) {
   for (const component of prepared.components) {
     let observed = null;
     try {
-      const leaf = await store.readLeaf(component.path);
+      const leaf = await readComponent(component);
       if (leaf !== null) {
         if (INJECTION_BLOCK_ROLES.includes(component.role)) {
           // Block identity: re-extract the exact bytes between marker pairs
@@ -742,7 +771,7 @@ export async function recordCompositionConsumption(rootDir, changeId, input) {
     if (observedBytes.has(componentPath)) return observedBytes.get(componentPath);
     let value = null;
     try {
-      const leaf = await store.readLeaf(componentPath);
+      const leaf = await readComponent(byPath.get(componentPath));
       value = leaf === null ? null : digest(leaf.data);
     } catch { value = null; }
     observedBytes.set(componentPath, value);

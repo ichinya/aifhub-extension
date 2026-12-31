@@ -336,6 +336,13 @@ export async function writeVerificationEvidence(changeId, evidence, options = {}
   };
 }
 
+// Older validation records omitted the ID. An explicit ID must agree with
+// the request even when the enclosing directory belongs to that request.
+export function matchesVerificationChange(changeId, evidence) {
+  return (evidence?.changeId == null || evidence.changeId === changeId)
+    && (evidence?.validation?.changeId === undefined || evidence.validation.changeId === changeId);
+}
+
 // A fresh CLI validation cannot replace the evidence saved by /aif-verify.
 export function assessDoneVerification(changeId, evidence) {
   function fail(code, message) {
@@ -346,7 +353,7 @@ export function assessDoneVerification(changeId, evidence) {
   if (!evidence?.verify?.exists) {
     return fail('verification-evidence-missing', `Run /aif-verify ${changeId} before /aif-done.`);
   }
-  if (evidence.changeId != null && evidence.changeId !== changeId) {
+  if (!matchesVerificationChange(changeId, evidence)) {
     return fail('verification-ambiguous', 'Verification evidence belongs to a different change.');
   }
   if (evidence.errors?.length) {

@@ -13,6 +13,7 @@ import {
 import {
   collectCanonicalChangeArtifacts,
   collectGeneratedRules,
+  listCoverageSourcePaths,
 } from './openspec-execution-context.mjs';
 import { getLatestGateResult } from './aif-gate-result.mjs';
 import { createMarkdownCodeMask } from './markdown-structural-markers.mjs';
@@ -954,10 +955,9 @@ async function inspectCoverageStaleness(rootDir, coverage, options) {
   const diagnostics = [];
   const sources = Array.isArray(coverage?.sources) ? coverage.sources : [];
 
-  const canonical = await collectCanonicalChangeArtifacts(coverage.change_id, { ...options, rootDir });
+  const expectedPaths = await listCoverageSourcePaths(coverage.change_id, { ...options, rootDir });
   const recorded = new Set(sources.map(source => source?.path));
-  for (const source of canonicalSources(canonical.canonicalArtifacts)) {
-    const expected = toPosix(source.relativePath);
+  for (const expected of expectedPaths) {
     if (!recorded.has(expected)) {
       diagnostics.push({ severity: 'warning', code: 'coverage-source-unrecorded',
         message: `Coverage matrix does not include current source: ${expected}` });

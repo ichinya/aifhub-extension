@@ -251,3 +251,11 @@ describe('OpenSpec policy resolver', () => {
     assert.equal(evidence.errors[0].path, '.ai-factory/qa/add-oauth/rules.md');
   });
 });
+
+it('PR328-R1-respects archiveOnDone in a UTF-8 BOM config', async () => {
+  const rootDir = await createTempRoot();
+  const raw = '\uFEFFaifhub:\r\n  tools:\r\n    openspec: true\r\n  openspec:\r\n    archiveOnDone: false\r\n';
+  await writeFixture(rootDir, '.ai-factory/config.yaml', raw);
+  assert.equal((await readOpenSpecPolicy({ rootDir })).archiveOnDone, false);
+  assert.equal(resolveOpenSpecPolicy(parseProjectConfig(raw)).archiveOnDone, false);
+});

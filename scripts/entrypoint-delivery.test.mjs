@@ -223,7 +223,7 @@ it('R7 audit preserves one shared skill through a managed Claude link and reject
   assert.notEqual((await buildCompositionBaseline(root)).status, 'verified');
 });
 
-it('R9 audit enforces selected skills per runtime while allowing a partial selection', async () => {
+it('PR328-R5-enforces selected skills per runtime while allowing a partial selection', async () => {
   const root = await fixture();
   const codex = { id: 'codex', installedSkills: ['aif-verify', 'aif-plan'] };
   const save = () => put(root, '.ai-factory.json', JSON.stringify({
@@ -232,10 +232,20 @@ it('R9 audit enforces selected skills per runtime while allowing a partial selec
   await save();
   await rm(path.join(root, '.codex/skills/aif-plan/SKILL.md'));
   await assert.rejects(validateInstalledPromptAssets(root), /missing-installed-injection-target/);
+  assert.equal((await buildCompositionBaseline(root)).status, 'incomplete');
   codex.installedSkills = ['aif-verify'];
   await save();
   await validateInstalledPromptAssets(root);
+  const baseline = await buildCompositionBaseline(root);
+  assert.equal(baseline.status, 'verified');
+  const order = runtime => baseline.manifests.find(m => m.runtime_id === runtime).payload.injection_order;
+  assert.ok(order('.claude').some(item => item.target === 'aif-plan'));
+  assert.ok(!order('.codex').some(item => item.target === 'aif-plan'));
+  assert.deepEqual(order('.codex').map(item => item.declared_index),
+    order('.claude').filter(item => item.target === 'aif-verify').map(item => item.declared_index));
+  assert.ok(order('.codex').length > 0);
   await rm(path.join(root, '.codex/skills/aif-mode/SKILL.md'));
+  assert.equal((await buildCompositionBaseline(root)).status, 'incomplete');
   await assert.rejects(validateInstalledPromptAssets(root), /missing-installed-skill/);
 });
 

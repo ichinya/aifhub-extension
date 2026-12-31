@@ -283,3 +283,85 @@ test('R6 audit ignores aifhub keys in unrelated mappings and literal text', () =
     assert.equal(config.tools.hlv, false);
   }
 });
+
+test('PR328-R8-quoted multiline values cannot supply an aifhub section', () => {
+  for (const scalar of [
+    '"Example:\n    aifhub: settings"',
+    "'Case ''A'' # data\n    aifhub: test'",
+    '"Escaped \\"quote\\"\n    aifhub: settings" # comment',
+    '"Start\n    # still quoted\n    aifhub: value"',
+    '"Example:\n    aifhub: value # still quoted"',
+    "'Example:\n    aifhub: value # still quoted'"
+  ]) {
+    const prefix = 'other:\n  description: ' + scalar + '\n';
+    const hub = 'aifhub:\n  tools:\n    openspec: true\n';
+    assert.equal(parseToolConfig(prefix + hub).mode, 'openspec');
+    assert.equal(parseToolConfig(hub + prefix).mode, 'openspec');
+    assert.equal(parseToolConfig(prefix).explicit, false);
+    assert.throws(() => parseToolConfig(prefix + hub + '   artifactProtocol: openspec\n'), /invalid_artifact_protocol/);
+  }
+});
+
+for (const [shape, value] of [
+  ['double-quoted list item', '  - "Example one: text\n    aifhub: settings"'],
+  ['single-quoted list item', "  - 'Case ''A'': text\n    aifhub: settings # data'"],
+  ['standalone value', '  title:\n    "Example one: text\n    more text\n      aifhub: settings"'],
+  ['standalone value indented past its continuation', '  summary:\n      "hello: world\n    aifhub: example"'],
+  ['nested list item', '  - - "hello world: note\n      aifhub: example"'],
+  ['value under a bare dash', '  -\n      "Example one: text\n    aifhub: example"'],
+  ['value under a key in a list', '  - title:\n        "Example one: text\n      aifhub: example"'],
+  ['mapping in a list', '  - title: "Example one: text\n      aifhub: settings"'],
+  ['quoted mapping key', '  "title": "Example one: text\n    aifhub: settings"']
+]) test('PR328-R8-ignore a colon inside a multiline ' + shape, () => {
+  const other = 'other:\n' + value + '\n';
+  const hub = 'aifhub:\n  tools:\n    openspec: true\n    hlv: true\n';
+  for (const raw of [other + hub, '\uFEFF' + (hub + other).replaceAll('\n', '\r\n')]) {
+    assert.equal(parseToolConfig(raw).mode, 'openspec');
+    assert.equal(parseProviderConfig(raw).hlv.enable, true);
+  }
+  assert.equal(parseToolConfig(other).explicit, false);
+  assert.deepEqual(parseProviderConfig(other), {});
+  for (const parse of [parseToolConfig, parseProviderConfig]) {
+    assert.throws(() => parse(other + 'flag: true\n  aifhub:\n' + hub), /invalid_aifhub_indent/);
+    assert.throws(() => parse(other + hub + '   artifactProtocol: openspec\n'), /invalid_artifact_protocol/);
+  }
+});
+
+for (const parent of ['title:', '-']) {
+  test('PR328-R8-reject a quoted continuation aligned with ' + parent, () => {
+    const raw = 'other:\n  ' + parent + '\n      "prefix: value\n  aifhub: settings"\naifhub:\n  tools:\n    openspec: true\n';
+    for (const parse of [parseToolConfig, parseProviderConfig]) {
+      assert.throws(() => parse(raw), /invalid_aifhub_indent/);
+    }
+  });
+}
+
+for (const [shape, value] of [
+  ['literal list item', '  - |\n    "Example text\n    aifhub: value'],
+  ['folded list item', "  - >-\n    'Example text\n    aifhub: value"],
+  ['standalone indicator', '  title:\n    |\n      "Example text\n      aifhub: value'],
+  ['explicit list indentation', '  - |2\n    "Example text\n    aifhub: value'],
+  ['nested list indentation', '  - - |2\n      "Example text\n      aifhub: value'],
+  ['quoted key with a colon', '  "notes: label": |2\n    "Example text\n    aifhub: value']
+]) test('PR328-R8-ignore section text inside a block scalar with ' + shape, () => {
+  const other = 'other:\n' + value + '\n';
+  const hub = 'aifhub:\n  tools:\n    openspec: true\n    hlv: true\n';
+  for (const raw of [other + hub, hub + other]) {
+    assert.equal(parseToolConfig(raw).mode, 'openspec');
+    assert.equal(parseProviderConfig(raw).hlv.enable, true);
+  }
+  assert.equal(parseToolConfig(other).explicit, false);
+  assert.deepEqual(parseProviderConfig(other), {});
+});
+
+for (const indicator of ['|2', '>2-', '|']) {
+  test('PR328-R8-respect the block indentation of a key in a list for ' + indicator, () => {
+    const body = indicator === '|' ? '\n      # text in the block\n' : '      "Example\n      aifhub: value\n';
+    const block = 'other:\n  - title: ' + indicator + '\n' + body;
+    const hub = 'aifhub:\n  tools:\n    openspec: true\n';
+    for (const parse of [parseToolConfig, parseProviderConfig]) {
+      assert.throws(() => parse(block + '     aifhub: settings\n' + hub), /invalid_aifhub_indent/);
+      assert.doesNotThrow(() => parse(block + '    aifhub: sibling\n' + hub));
+    }
+  });
+}

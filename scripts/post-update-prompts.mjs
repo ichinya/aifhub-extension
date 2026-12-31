@@ -4,6 +4,9 @@ import path from 'node:path';
 const root = process.cwd();
 const phase = process.argv[2];
 const debug = process.env.LOG_LEVEL === 'debug';
+// This dedicated child owns stderr. Imported readers otherwise emit progress
+// there before the phase can sanitize a failure. Keep phase progress on stdout.
+if (debug) process.env.LOG_LEVEL = 'warn';
 
 // The updater inherits stderr. Never forward a message, stack or external path.
 function report(error, fallback) {

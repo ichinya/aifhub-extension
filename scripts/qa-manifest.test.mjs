@@ -712,7 +712,7 @@ describe('R1 audit mandatory gates', () => {
 });
 
 for (const missing of ['review', 'security']) {
-  it('R2 audit rejects an old ' + missing + ' PASS outside the current publication', async () => {
+  it('PR328-R9-rejects an old ' + missing + ' PASS outside the current publication', async () => {
     const f = await fixture('openspec', ['verify', 'rules', missing === 'review' ? 'security' : 'review']);
     await mkdir(path.join(f.rootDir, f.qa), { recursive: true });
     await writeFile(path.join(f.rootDir, f.qa, missing + '.md'), gateBody(missing));
@@ -722,6 +722,10 @@ for (const missing of ['review', 'security']) {
       collectGeneratedRules: async () => ({ generatedRules: [], warnings: [], errors: [] }),
       readOpenSpecCoverageMatrix: async () => ({ exists: true, ok: true, stale: false, coverage: { status: 'pass' }, diagnostics: [] }) });
     assert.equal(summary.blocking, true);
-    assert.equal(summary.suggested_next, missing === 'review' ? '/aif-review sample' : '/aif-security-checklist sample');
+    assert.equal(summary.gates[missing], 'warn');
+    assert.equal(summary.suggested_next, 'ai-factory aifhub-qa-manifest inspect --change sample --json');
+    const diagnostic = summary.diagnostics.find(d => d.code === 'evidence-not-published');
+    assert.ok(diagnostic.message.includes(missing));
+    assert.match(diagnostic.message, /prepare.*record.*publish/i);
   });
 }

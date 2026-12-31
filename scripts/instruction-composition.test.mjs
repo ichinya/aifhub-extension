@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -632,4 +632,43 @@ describe('instruction composition review round two', () => {
     assert.ok(consumed.reasons.every(reason => /^[a-z0-9._:/-]{1,200}$/i.test(reason)));
     assert.ok(consumed.reasons.length <= 100);
   });
+});
+
+it('PR328-R4-consumes a registered skill link and detects a redirect with identical bytes', async () => {
+  const logical = '.claude/skills/aif-implement';
+  const shared = '.agents/skills/aif-implement';
+  await put('.ai-factory.json', JSON.stringify({
+    agents: [{ id: 'claude', installedSkills: ['aif-implement'] }],
+    skillSymlinks: { links: { [logical]: shared } }
+  }));
+  const linkPath = path.join(root, logical);
+  await mkdir(path.dirname(path.join(root, shared)), { recursive: true });
+  await rename(linkPath, path.join(root, shared));
+  const publish = target => symlink(path.join(root, target), linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+  await publish(shared);
+  const baseline = await buildCompositionBaseline(root);
+  assert.equal(baseline.status, 'verified');
+  const manifest = manifestFor(baseline, '.claude');
+  const entry = componentOf(manifest, 'runtime_skill_entrypoint')[0];
+  assert.equal(entry.path, logical + '/SKILL.md');
+  await prepareCompositionAttempt(root, 'change-live', 'link-1', baseline);
+  const consume = () => recordCompositionConsumption(root, 'change-live', {
+    attemptId: 'link-1', runtimeId: '.claude', expectedIndexDigest: baseline.digest,
+    declaration: { references: [...consumptionDeclaration(manifest, 'openspec'), { path: entry.path, sha256: entry.sha256 }] }
+  });
+  assert.equal((await consume()).status, 'verified');
+  await rm(linkPath);
+  await publish('.codex/skills/aif-implement');
+  assert.equal((await consume()).status, 'stale');
+});
+
+it('PR328-R5-debug logging leaves composition JSON on stdout parseable', async () => {
+  const script = `
+    import { buildCompositionBaseline } from ${JSON.stringify(new URL('./instruction-composition.mjs', import.meta.url).href)};
+    console.log(JSON.stringify((await buildCompositionBaseline()).status));
+  `;
+  const { stdout } = await execAsync(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: root, env: { ...process.env, LOG_LEVEL: 'debug' }
+  });
+  assert.equal(JSON.parse(stdout), 'verified');
 });

@@ -191,6 +191,20 @@ async function collectClassicArtifacts(changeId, options, sessionBrief) {
   return { canonicalArtifacts: artifacts, entrypoint: context.entrypoint, warnings: [], errors };
 }
 
+// Coverage staleness compares path membership before hashing recorded files.
+// Enumerating the deltas must not read the entire base or hydrate them twice.
+export async function listCoverageSourcePaths(changeId, options = {}) {
+  const rootDir = resolveRootDir(options);
+  const normalized = normalizeChangeId(changeId);
+  if (!normalized.ok) throw new Error(normalized.error.message);
+  const changeDir = path.join(rootDir, 'openspec', 'changes', normalized.changeId);
+  const specs = path.join(changeDir, 'specs');
+  const paths = [path.join(changeDir, 'tasks.md')];
+  if (await isDirectory(specs)) await collectFilePaths(specs, paths, isSpecMarkdown);
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R12] coverage source count', paths.length);
+  return paths.map(file => toPosix(path.relative(rootDir, file)));
+}
+
 export async function collectCanonicalChangeArtifacts(changeId, options = {}) {
   const rootDir = resolveRootDir(options);
   const normalized = normalizeChangeId(changeId);

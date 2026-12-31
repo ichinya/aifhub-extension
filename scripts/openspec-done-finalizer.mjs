@@ -305,11 +305,7 @@ export async function finalizeOpenSpecChange(options = {}) {
       errors: [blocker] });
   }
 
-  const archive = await archiveChangeWithOpenSpec(context.changeId, {
-    ...options,
-    rootDir,
-    policy: context.effectivePolicy
-  });
+  const archive = await archiveChangeWithOpenSpec(context.changeId, { ...options, rootDir });
 
   const baseResult = {
     ok: archive.ok,
@@ -933,7 +929,12 @@ export async function archiveChangeWithOpenSpec(changeId, options = {}) {
   }
 
   const preArchiveStatus = await readPreArchiveStatus(normalized.changeId, options, rootDir);
-  if (preArchiveStatus !== null && preArchiveStatus.ok === false && !policy.allowWarnOnDone?.openspecStatus) {
+  // Detection and status can wait on another process. Check admission again
+  // with the current policy and publication before invoking the mutating CLI.
+  const currentPolicy = options.policy ?? await readOpenSpecPolicy({ ...options, rootDir });
+  const denied = archivePolicyError(currentPolicy);
+  if (denied) return createArchiveFailure({ changeId: normalized.changeId, skipSpecs, error: denied });
+  if (preArchiveStatus !== null && preArchiveStatus.ok === false && !currentPolicy.allowWarnOnDone?.openspecStatus) {
     const archive = createArchiveFailure({
       changeId: normalized.changeId,
       skipSpecs,
@@ -958,6 +959,14 @@ export async function archiveChangeWithOpenSpec(changeId, options = {}) {
     archiveOptions.noValidate = true;
   }
 
+  const binding = await (options.evaluateQaManifest ?? evaluateQaBinding)({
+    ...options, rootDir, changeId: normalized.changeId, requirePublication: true,
+    // The binding takes the resolved namespace. The writer takes its parent.
+    qaDir: toPosix(path.relative(rootDir, resolveQaPath(rootDir, normalized.changeId, options)))
+  });
+  const blocker = qaFinalizationBlocker(binding);
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R2] archive admission', blocker?.code ?? 'allowed');
+  if (blocker) return createArchiveFailure({ changeId: normalized.changeId, skipSpecs, error: blocker });
   const rawArchive = await archiveOpenSpecChange(normalized.changeId, archiveOptions);
   const archive = normalizeArchiveResult(normalized.changeId, rawArchive, {
     rootDir,

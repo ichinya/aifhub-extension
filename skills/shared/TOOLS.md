@@ -33,7 +33,7 @@ When neither HLV marker exists, initialization invokes the installed HLV 1.1.0 `
 
 With `openspec: false`, do not create, select, validate, compile, or archive OpenSpec artifacts. With `hlv: false` or `lekalo: false`, do not invoke that provider or create new provider evidence. Disabling a tool preserves existing canonical files and evidence. Never remove or convert files merely because a boolean changed. Explicit migration/export remains a separate operation.
 
-Legacy per-provider `enable` flags do not turn tools on. New and updated configurations use the boolean mapping. `/aif-mode openspec` and `/aif-mode ai-factory` set only `tools.openspec` to true or false, preserve HLV/Lekalo choices, and reconcile the selected paths. Advanced OpenSpec settings remain under `aifhub.openspec`; provider limits and required/optional policy remain under `aifhub.providers`.
+Only when `aifhub.tools` is absent do provider checks use the legacy per-provider `enable` flag. With an explicit mapping, omitted providers default to false even if previously enabled. New and updated configurations use the boolean mapping. `/aif-mode openspec` and `/aif-mode ai-factory` set only `tools.openspec` to true or false, preserve HLV/Lekalo choices, and reconcile the selected paths. Advanced OpenSpec settings remain under `aifhub.openspec`; provider limits and required/optional policy remain under `aifhub.providers`.
 
 ## Routing shared by skill overrides
 

@@ -256,7 +256,7 @@ it('reports an unavailable new initializer and registers lifecycle hooks only on
   assert.match(f.stderr.join(''), /post-update initialization failed/);
 });
 
-for (const missing of [false, true]) it('R8 audit reloads installed support graph, new document missing=' + missing, async () => {
+async function promptUpdateFixture(missing) {
   const f = await fixture({ realChild: true });
   const action = f.action('global');
   await f.pre(action);
@@ -286,6 +286,11 @@ for (const missing of [false, true]) it('R8 audit reloads installed support grap
   const compositions = path.join(f.root, '.ai-factory/state/demo/compositions');
   await mkdir(compositions, { recursive: true });
   await writeFile(f.script, "import { appendFile } from 'node:fs/promises'; await appendFile('init-count', '1');");
+  return { f, action, scripts, installed, required, compositions };
+}
+
+for (const missing of [false, true]) it('R8 audit reloads installed support graph, new document missing=' + missing, async () => {
+  const { f, action, scripts, required, compositions } = await promptUpdateFixture(missing);
   await f.post(action);
   const count = path.join(f.root, 'init-count');
   if (missing) {
@@ -307,4 +312,56 @@ for (const missing of [false, true]) it('R8 audit reloads installed support grap
   const expected = await fresh.buildCompositionBaseline(f.root);
   assert.ok(expected.digest);
   assert.deepEqual(await readdir(path.join(compositions, 'indexes')), [expected.digest + '.json']);
+});
+
+for (const variant of ['legacy', 'legacy-incomplete', 'modern-incomplete']) {
+  it('PR328-R6-authenticates incoming prompt support without runner: ' + variant, async () => {
+    const { f, action, installed, scripts, required, compositions } = await promptUpdateFixture(variant === 'legacy-incomplete');
+    await rm(path.join(scripts, 'post-update-prompts.mjs'));
+    await mkdir(path.join(installed, 'commands'), { recursive: true });
+    const hook = path.join(installed, 'commands/post-update-init.mjs');
+    if (variant === 'modern-incomplete') {
+      await cp(new URL('../commands/post-update-init.mjs', import.meta.url), hook);
+    } else {
+      await writeFile(hook, [
+        "import { preservePromptAssets, finishPromptPreservation, validateInstalledPromptAssets, recordPromptBaseline } from '../scripts/prompt-assets.mjs';",
+        "import { rebaseCompositions } from '../scripts/instruction-composition.mjs';",
+        'async function afterUpdate(state) {',
+        '  await validateInstalledPromptAssets(state.rootDir);',
+        '  await recordPromptBaseline(state.rootDir);',
+        '  await rebaseCompositions(state.rootDir);',
+        '}'
+      ].join('\n'));
+    }
+    await f.post(action);
+    const count = path.join(f.root, 'init-count');
+    const baseline = path.join(f.root, '.ai-factory/state/prompt-assets-baseline.json');
+    if (variant !== 'legacy') {
+      assert.equal(f.processLike.exitCode, 1);
+      await assert.rejects(readFile(count), { code: 'ENOENT' });
+      await assert.rejects(readFile(baseline), { code: 'ENOENT' });
+      return;
+    }
+    assert.equal(f.processLike.exitCode ?? 0, 0, f.stderr.join(''));
+    assert.equal(await readFile(count, 'utf8'), '1');
+    assert.ok(JSON.parse(await readFile(baseline, 'utf8')).files.some(file => file.path.endsWith('/' + required)));
+    const incoming = await import(pathToFileURL(path.join(scripts, 'instruction-composition.mjs')));
+    const expected = await incoming.buildCompositionBaseline(f.root);
+    assert.deepEqual(await readdir(path.join(compositions, 'indexes')), [expected.digest + '.json']);
+  });
+}
+
+it('PR328-R13-debug stderr excludes nested prompt progress on success and failure', async () => {
+  const { f, scripts } = await promptUpdateFixture(false);
+  const validate = () => spawnSync(process.execPath, [path.join(scripts, 'post-update-prompts.mjs'), 'validate'], {
+    cwd: f.root, encoding: 'utf8', env: { ...process.env, LOG_LEVEL: 'debug' }
+  });
+  const valid = validate();
+  assert.equal(valid.status, 0);
+  assert.equal(valid.stderr, '');
+  assert.match(valid.stdout, /complete validate/);
+  await rm(path.join(f.root, '.codex/skills/aif-mode/SKILL.md'));
+  const invalid = validate();
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stderr, 'PROMPT_PHASE_FAILED\n');
 });

@@ -720,9 +720,11 @@ describe('OpenSpec done finalizer API', () => {
   for (const [validation, code] of [
     [null, 'verification-ambiguous'],
     [{ ok: false }, 'verification-not-passed'],
+    [{ ok: true, changeId: 'other' }, 'verification-ambiguous'],
+    [{ ok: true, changeId: 'add-oauth' }, null],
     [{ ok: true }, null]
   ]) {
-    it('R3 agrees on stored validation ' + JSON.stringify(validation) + ' after a successful live check', async () => {
+    it('PR328-R3-agrees on stored validation ' + JSON.stringify(validation) + ' after a successful live check', async () => {
       const rootDir = await createTempRoot();
       await createOpenSpecChange(rootDir);
       await createRuntimeEvidence(rootDir);
@@ -1773,3 +1775,53 @@ for (const failAt of [1, 2]) {
     assert.ok(result.errors.some(e => e.code === 'required-gate-failed'));
   });
 }
+
+for (const revoked of ['policy', 'security']) {
+  it('PR328-R2-blocks ' + revoked + ' revoked during pre-archive status', async () => {
+    const rootDir = await createTempRoot();
+    await createOpenSpecChange(rootDir);
+    await createRuntimeEvidence(rootDir);
+    let revokedAtStatus = false;
+    let archiveCalls = 0;
+    const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+      getOpenSpecStatus: async () => {
+        if (await pathExists(path.join(rootDir, '.ai-factory/qa/add-oauth/done-readiness.json'))) {
+          revokedAtStatus = true;
+          if (revoked === 'policy') {
+            await writeFixture(rootDir, '.ai-factory/config.yaml', 'aifhub:\n  openspec:\n    archiveOnDone: false\n');
+          }
+        }
+        return statusResult();
+      },
+      evaluateQaManifest: async () => {
+        const failed = revokedAtStatus && revoked === 'security';
+        return { enrolled: true, state: 'valid', code: 'qa-binding-valid', affected_checks: [],
+          gates: { security: { status: failed ? 'fail' : 'pass' } }, failed_required_gates: failed ? ['security'] : [] };
+      },
+      archiveOpenSpecChange: async () => { archiveCalls++; return archiveResult(); }
+    }));
+    assert.equal(revokedAtStatus, true);
+    assert.equal(archiveCalls, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.archive.archived, false);
+    assert.ok(result.errors.some(e => e.code === (revoked === 'policy' ? 'archive-disabled-by-policy' : 'required-gate-failed')));
+  });
+}
+
+it('PR328-R2-publishes archive evidence at the same change path used for admission', async () => {
+  const rootDir = await createTempRoot();
+  await createOpenSpecChange(rootDir);
+  await createRuntimeEvidence(rootDir);
+  const observed = [];
+  const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+    evaluateQaManifest: async options => {
+      observed.push(options.qaDir);
+      return { enrolled: false };
+    }
+  }));
+  assert.equal(result.ok, true);
+  const qa = '.ai-factory/qa/add-oauth';
+  assert.equal(observed.at(-1), qa);
+  assert.equal(await pathExists(path.join(rootDir, qa, 'openspec-archive.json')), true);
+  assert.equal(await pathExists(path.join(rootDir, qa, 'add-oauth/openspec-archive.json')), false);
+});

@@ -14,7 +14,9 @@ export function parseSimpleYaml(raw, { onInvalid, parseValue = parseScalar, mapp
     if (key !== undefined) path.push(key);
     onInvalid(path);
   }
-  const normalized = String(raw ?? '')
+  const source = String(raw ?? '');
+  if (process.env.LOG_LEVEL === 'debug' && source.startsWith('\uFEFF')) console.error('[FIX:R1] YAML BOM removed');
+  const normalized = source.replace(/^\uFEFF/, '')
     .replaceAll(CARRIAGE_RETURN + LINE_FEED, LINE_FEED)
     .replaceAll(CARRIAGE_RETURN, LINE_FEED);
 

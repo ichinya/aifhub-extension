@@ -2,6 +2,8 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -598,4 +600,31 @@ it('R3 audit invalidates a matrix after a delta spec is added or sources are omi
   assert.equal((await latest()).stale, true);
   await writeOpenSpecCoverageMatrix('add-oauth', { ...matrix, sources: [] }, { rootDir });
   assert.equal((await latest()).stale, true);
+});
+
+it('PR328-R12-staleness reads each recorded source once without opening unrelated base specs', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  const matrix = await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth',
+    policy: 'strict', generatedRules: await createGeneratedRules(rootDir) });
+  await writeOpenSpecCoverageMatrix('add-oauth', matrix, { rootDir });
+  const unrelated = await writeFixture(rootDir, 'openspec/specs/unrelated/spec.md', '# Unrelated\n');
+  const opened = [];
+  const original = fsPromises.readFile;
+  try {
+    fsPromises.readFile = (file, ...args) => {
+      opened.push(file);
+      return original(file, ...args);
+    };
+    syncBuiltinESMExports();
+    assert.equal((await readOpenSpecCoverageMatrix('add-oauth', { rootDir })).stale, false);
+  } finally {
+    fsPromises.readFile = original;
+    syncBuiltinESMExports();
+  }
+  assert.ok(!opened.includes(unrelated), 'unexpected read of unrelated base spec');
+  for (const name of ['tasks.md', 'specs/auth/spec.md']) {
+    const file = path.join(rootDir, 'openspec/changes/add-oauth', name);
+    assert.equal(opened.filter(p => p === file).length, 1, name);
+  }
 });

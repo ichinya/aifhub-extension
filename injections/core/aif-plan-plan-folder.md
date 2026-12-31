@@ -362,12 +362,12 @@ The source-template proposal headings are exact and case-sensitive: `## Why`, `#
 ## Risks
 ```
 
-Keep the upstream machine values for selected testing, development and commit settings in `## Settings` when applicable (for example `tdd` and `task-based`). Preserve existing settings on refinement. The OpenSpec test-first requirement applies wherever a useful automated check exists.
+Keep the upstream machine values for selected testing, development and commit settings in `## Settings` when applicable (for example `tdd` and `task-based`). Preserve existing settings on refinement. Use test-first when tests are enabled and a useful automated check exists. Always preserve project-required tests.
 
 `tasks.md` must be a checkbox checklist:
 
 - Follow `skills/shared/TASK-DESIGN.md` for OpenSpec traceability on the checkbox line.
-- With tests disabled, record manual checks and flag remaining coverage gaps.
+- For user-authorized no-test work permitted by project policy, specify manual checks and remaining coverage gaps. During implementation record a bounded `fallbackDecision` and run the narrowest applicable non-test verification.
 - Every task checkbox MUST state how completion will be verified: a test, command, observable behavior, or delivered artifact.
 - Keep that verification in the task description. Use a separate verification task only for broader integration or system behavior that spans multiple implementation tasks.
 

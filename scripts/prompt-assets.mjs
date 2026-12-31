@@ -44,6 +44,13 @@ export async function readInstallation(root) {
   try { return JSON.parse(await readFile(path.join(root, '.ai-factory.json'), 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
 }
+// Missing selection means a legacy installation. An empty selection still
+// requires extension-owned skills, but no optional injection targets.
+export function selectedSkills(installation, runtime) {
+  const agent = installation?.agents?.find(entry => '.' + entry.id === runtime);
+  return Array.isArray(agent?.installedSkills) ? new Set(agent.installedSkills) : null;
+}
+
 // Upstream materializes registered skill links during update. The pre-update
 // hook runs earlier, so resolve only the single ledger-owned directory hop.
 export async function publishedSkillDir(root, installation, runtime, skillsDir, skill) {
@@ -198,7 +205,7 @@ export async function validateInstalledPromptAssets(root) {
     const skillsDir = dirs[runtime].skillsDir;
     const agentsDir = dirs[runtime].agentsDir;
     const agent = installation?.agents?.find(entry => '.' + entry.id === runtime);
-    const selected = Array.isArray(agent?.installedSkills) ? new Set(agent.installedSkills) : null;
+    const selected = selectedSkills(installation, runtime);
     if (!selected) legacySelection = true;
     const directory = skill => publishedSkillDir(root, installation, runtime, skillsDir, skill);
     if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R9] selected skills', selected?.size ?? 'legacy');
