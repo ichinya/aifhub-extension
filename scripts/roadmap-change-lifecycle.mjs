@@ -1,7 +1,8 @@
 // roadmap-change-lifecycle.mjs - bounded local OpenSpec lifecycle updates for the configured roadmap
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { hostname } from 'node:os';
 import process from 'node:process';
 
 import { normalizeChangeId } from './active-change-resolver.mjs';
@@ -245,23 +246,32 @@ export async function updateRoadmapChangeLifecycle(options = {}) {
       await options.beforeReplace();
     }
 
-    let currentBuffer;
+    const release = await lockRoadmap(roadmapTarget.absolutePath);
+    if (!release) {
+      log('warn', 'roadmap.conflict.locked', { path: safePath });
+      return finish(log, lifecycleResult('handoff', 'roadmap-source-conflict', safePath));
+    }
     try {
-      currentBuffer = await readFile(roadmapTarget.absolutePath);
-    } catch (error) {
-      log('warn', 'roadmap.conflict.read-failed', { path: safePath, code: boundedErrorCode(error) });
-      return finish(log, lifecycleResult('handoff', 'roadmap-source-conflict', safePath));
-    }
+      let currentBuffer;
+      try {
+        currentBuffer = await readFile(roadmapTarget.absolutePath);
+      } catch (error) {
+        log('warn', 'roadmap.conflict.read-failed', { path: safePath, code: boundedErrorCode(error) });
+        return finish(log, lifecycleResult('handoff', 'roadmap-source-conflict', safePath));
+      }
 
-    if (digest(currentBuffer) !== sourceDigest) {
-      log('warn', 'roadmap.conflict.detected', { path: safePath });
-      return finish(log, lifecycleResult('handoff', 'roadmap-source-conflict', safePath));
-    }
+      if (digest(currentBuffer) !== sourceDigest) {
+        log('warn', 'roadmap.conflict.detected', { path: safePath });
+        return finish(log, lifecycleResult('handoff', 'roadmap-source-conflict', safePath));
+      }
 
-    await rename(temporaryPath, roadmapTarget.absolutePath);
-    replaced = true;
-    log('info', 'roadmap.replaced', { path: safePath, rows: rows.length });
-    return finish(log, lifecycleResult('updated', 'lifecycle-updated', safePath));
+      await rename(temporaryPath, roadmapTarget.absolutePath);
+      replaced = true;
+      log('info', 'roadmap.replaced', { path: safePath, rows: rows.length });
+      return finish(log, lifecycleResult('updated', 'lifecycle-updated', safePath));
+    } finally {
+      await release();
+    }
   } catch (error) {
     log('warn', 'roadmap.write.failed', { path: safePath, code: boundedErrorCode(error) });
     return finish(log, lifecycleResult('handoff', 'roadmap-write-failed', safePath));
@@ -269,6 +279,99 @@ export async function updateRoadmapChangeLifecycle(options = {}) {
     if (!replaced) {
       await rm(temporaryPath, { force: true }).catch(() => {});
     }
+  }
+}
+
+// Queue local writers before contending for the shared lock. Keep the final
+// digest check and rename in the same critical section across processes.
+const roadmapWriters = new Map();
+async function lockRoadmap(file) {
+  const target = await realpath(file);
+  const key = process.platform === 'win32' ? target.toLowerCase() : target;
+  const previous = roadmapWriters.get(key);
+  let wake;
+  const current = new Promise(resolve => { wake = resolve; });
+  roadmapWriters.set(key, current);
+  await previous;
+  const release = () => {
+    if (roadmapWriters.get(key) === current) roadmapWriters.delete(key);
+    wake();
+  };
+  const lock = target + '.lock';
+  const host = digest(hostname());
+  const owner = host + '-' + process.pid + '-' + randomUUID();
+  const staging = lock + '.' + randomUUID();
+  try {
+    if (!await claimRoadmapLock(lock, staging, host, owner)) {
+      release();
+      return null;
+    }
+  } catch (error) {
+    release();
+    throw error;
+  }
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R4] roadmap lock acquired');
+  return async () => {
+    try {
+      // Unpublish the entire directory before cleanup. A crash cannot leave
+      // an empty, indistinguishable legacy lock at the shared path.
+      await lstat(path.join(lock, owner));
+      await rename(lock, staging);
+      await rmdir(path.join(staging, owner));
+      await rmdir(staging);
+    } finally { release(); }
+  };
+}
+
+async function claimRoadmapLock(lock, staging, host, owner) {
+  const existing = await lstat(lock).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (!existing) {
+    // Publish a populated directory atomically. Concurrent new owners cannot
+    // replace a non-empty directory, even on systems with replacing rename.
+    await mkdir(staging);
+    let published = false;
+    try {
+      await mkdir(path.join(staging, owner));
+      await rename(staging, lock);
+      published = true;
+      return true;
+    } catch (error) {
+      if (['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error.code)) return false;
+      throw error;
+    } finally {
+      if (!published) {
+        await rmdir(path.join(staging, owner)).catch(() => {});
+        await rmdir(staging);
+      }
+    }
+  }
+  if (!existing.isDirectory() || existing.isSymbolicLink()) return false;
+  const entries = await readdir(lock, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  if (entries.length !== 1 || !entries[0].isDirectory()) return false;
+  const previous = entries[0].name;
+  const match = /^([a-f0-9]{64})-([1-9]\d{0,9})-([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(previous);
+  if (!match || match[1] !== host) return false;
+  try {
+    process.kill(Number(match[2]), 0);
+    return false;
+  } catch (error) {
+    if (error.code !== 'ESRCH') return false;
+  }
+  // Exactly one contender can rename this specific dead owner's nonce.
+  try {
+    if ((await readdir(path.join(lock, previous))).length) return false;
+    await rename(path.join(lock, previous), path.join(lock, owner));
+    if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R7] recovered orphan roadmap lock');
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
   }
 }
 

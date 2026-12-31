@@ -249,7 +249,7 @@ export async function lifecycleStore(options = {}) {
     await s.save(lifecyclePaths(j.change_id, kind, j.journal_id).journal, j); await s.hit('lifecycle-after-applied');
     return recovering ? { ...j.response, recovered: true, historical: true } : j.response;
   }
-  async function publish(change, kind, id, input, writes, response, guards = [], recovery) {
+  async function publish(change, kind, id, input, writes, response, guards = [], recovery, verifyFresh) {
     requireValue(writes.length >= 1 && writes.length <= LIFECYCLE_LIMITS.files, 'invalid-lifecycle-journal', true);
     const old = await loadJournal(change, kind, id, input);
     if (old) return apply(old, kind, true);
@@ -268,6 +268,7 @@ export async function lifecycleStore(options = {}) {
       state: 'prepared', writes: images, allowed_paths: images.map(w => w.path), guards, response,
       ...(recovery ? { recovery: { ...recovery, before_modes: beforeModes } } : {}) };
     validateJournal(j, change, kind, id);
+    if (verifyFresh) await verifyFresh(j, images.filter(w => w.before_sha256 !== w.after_sha256));
     await s.hit('lifecycle-before-journal'); await s.save(lifecyclePaths(change, kind, id).journal, j); await s.hit('lifecycle-after-journal');
     return apply(j, kind, false);
   }

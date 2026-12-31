@@ -1,5 +1,5 @@
 // Separate from execution helper provenance. Preserve bytes before any updater replacement.
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, readlink, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { PROMPT_REFERENCES, PROMPT_SUPPORT, validatePromptReferences } from './prompt-reference-graph.mjs';
@@ -44,6 +44,33 @@ export async function readInstallation(root) {
   try { return JSON.parse(await readFile(path.join(root, '.ai-factory.json'), 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
 }
+// Missing selection means a legacy installation. An empty selection still
+// requires extension-owned skills, but no optional injection targets.
+export function selectedSkills(installation, runtime) {
+  const agent = installation?.agents?.find(entry => '.' + entry.id === runtime);
+  return Array.isArray(agent?.installedSkills) ? new Set(agent.installedSkills) : null;
+}
+
+// Upstream materializes registered skill links during update. The pre-update
+// hook runs earlier, so resolve only the single ledger-owned directory hop.
+export async function publishedSkillDir(root, installation, runtime, skillsDir, skill) {
+  if (!/^[\w-]+$/.test(skill)) throw new Error('unsafe-prompt-manifest');
+  const relative = `${skillsDir}/${skill}`;
+  const target = `.agents/skills/${skill}`;
+  const agent = installation?.agents?.find(entry => '.' + entry.id === runtime);
+  if (relative === target || !Array.isArray(agent?.installedSkills) || !agent.installedSkills.includes(skill)
+    || installation.skillSymlinks?.links?.[relative] !== target) return relative;
+  const parent = await missing(() => safe(root, skillsDir, true));
+  if (!parent) return relative;
+  const link = path.join(parent, skill);
+  if (!(await missing(() => lstat(link)))?.isSymbolicLink()) return relative;
+  const expected = await safe(root, target, true);
+  const direct = path.resolve(parent, await readlink(link));
+  if (path.relative(expected, direct) || path.relative(expected, await realpath(link))) throw new Error('unsafe-prompt-asset');
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R7] registered skill link resolved');
+  return target;
+}
+
 export function injectionMarkerPair(target, position) {
   const prefix = `<!-- aif-ext:aifhub-extension:${target}:${position}:`;
   return [`${prefix}start -->`, `${prefix}end -->`];
@@ -88,14 +115,18 @@ export async function inventoryPromptAssets(root) {
   const manifest = manifestPath ? JSON.parse(await readFile(manifestPath, 'utf8')) : {};
   // Custom runtime layouts from the installed ledger own the prompt locations:
   // ignoring them would let an update replace preserved user edits silently.
-  const dirs = ledgerRuntimeDirs(await readInstallation(root));
+  const installation = await readInstallation(root);
+  const dirs = ledgerRuntimeDirs(installation);
+  const visited = new Set();
   for (const runtime of Object.keys(dirs)) {
     const skillsDir = dirs[runtime].skillsDir;
     const agentsDir = dirs[runtime].agentsDir;
     const skills = new Set([...(manifest.skills ?? []).map(s => path.posix.basename(s)), ...(manifest.injections ?? []).map(i => i.target)]);
     for (const skill of skills) {
-      if (!/^[\w-]+$/.test(skill)) throw new Error('unsafe-prompt-manifest');
-      await walk(`${skillsDir}/${skill}`);
+      const selected = await publishedSkillDir(root, installation, runtime, skillsDir, skill);
+      if (visited.has(selected)) continue;
+      visited.add(selected);
+      await walk(selected);
     }
     // Only extension-owned published agent files; unrelated user agents stay outside inventory.
     for (const agent of manifest.agentFiles ?? []) {
@@ -134,8 +165,18 @@ export async function preservePromptAssets(root) {
 }
 export async function finishPromptPreservation(root, preserved) {
   if (!preserved) return;
+  const installation = await readInstallation(root);
+  const dirs = ledgerRuntimeDirs(installation);
   for (const file of preserved.manifest.files) {
-    const filename = await missing(() => safe(root, file.path));
+    let relative = file.path;
+    for (const [runtime, { skillsDir }] of Object.entries(dirs)) {
+      if (!relative.startsWith(skillsDir + '/')) continue;
+      const [skill, ...tail] = relative.slice(skillsDir.length + 1).split('/');
+      const selected = await publishedSkillDir(root, installation, runtime, skillsDir, skill);
+      relative = [selected, ...tail].join('/');
+      break;
+    }
+    const filename = await missing(() => safe(root, relative));
     file.incoming_sha256 = filename ? hash(await readFile(filename)) : null;
   }
   await writeFile(await safe(root, preserved.manifestPath), JSON.stringify(preserved.manifest, null, 2) + '\n');
@@ -152,6 +193,7 @@ export async function validateInstalledPromptAssets(root) {
   const refs = await validatePromptReferences(extension);
   for (const ref of refs) await safe(root, `${EXT}/${ref.target}`);
   let targets = 0;
+  let legacySelection = false;
   const installation = await readInstallation(root);
   // The updater refreshes configured agents only; dormant runtime directories
   // can contain older user assets and must not invalidate that update.
@@ -162,9 +204,17 @@ export async function validateInstalledPromptAssets(root) {
   for (const runtime of runtimes) {
     const skillsDir = dirs[runtime].skillsDir;
     const agentsDir = dirs[runtime].agentsDir;
+    const agent = installation?.agents?.find(entry => '.' + entry.id === runtime);
+    const selected = selectedSkills(installation, runtime);
+    if (!selected) legacySelection = true;
+    const directory = skill => publishedSkillDir(root, installation, runtime, skillsDir, skill);
+    if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R9] selected skills', selected?.size ?? 'legacy');
     for (const injection of manifest.injections ?? []) {
       if (!/^[\w-]+$/.test(injection.target) || !['prepend', 'append'].includes(injection.position)) throw new Error('unsafe-injection-manifest');
-      const filename = await missing(() => safe(root, `${skillsDir}/${injection.target}/SKILL.md`));
+      if (selected && !selected.has(injection.target)) continue;
+      const dir = await directory(injection.target);
+      const filename = await missing(() => safe(root, dir + '/SKILL.md'));
+      if (!filename && selected) throw new Error('missing-installed-injection-target: ' + runtime + '/' + injection.target);
       if (!filename) continue;
       const text = await readFile(filename, 'utf8');
       const block = publishedInjectionBlock(text, injection.target, injection.position);
@@ -172,18 +222,26 @@ export async function validateInstalledPromptAssets(root) {
       if (block.trim() !== source) throw new Error('stale-installed-injection');
       targets++;
     }
-    const published = [
-      ...(manifest.skills ?? []).map(source => [`${source}/SKILL.md`, `${skillsDir}/${path.posix.basename(source)}/SKILL.md`]),
-      ...(manifest.agentFiles ?? []).filter(a => runtime === `.${a.runtime}`).map(a => [a.source.replace(/^\.\//, ''), `${agentsDir}/${a.target}`]),
-    ];
-    for (const [source, relative] of published) {
+    const published = [];
+    for (const source of manifest.skills ?? []) {
+      const dir = await directory(path.posix.basename(source));
+      published.push([source + '/SKILL.md', dir + '/SKILL.md', selected && 'skill']);
+    }
+    for (const file of manifest.agentFiles ?? []) {
+      if (runtime !== '.' + file.runtime) continue;
+      const managed = agent?.installedAgentFiles?.includes(file.target)
+        || agent?.agentFileSources?.[file.target]?.extensionName === 'aifhub-extension';
+      published.push([file.source.replace(/^\.\//, ''), agentsDir + '/' + file.target, managed && 'agent']);
+    }
+    for (const [source, relative, required] of published) {
       const filename = await missing(() => safe(root, relative));
+      if (!filename && required) throw new Error('missing-installed-' + required + ': ' + relative);
       if (!filename || !PROMPT_REFERENCES[source]) continue;
       const text = await readFile(filename, 'utf8');
       for (const target of PROMPT_REFERENCES[source]) if (!text.includes('`' + target + '`')) throw new Error('stale-published-reference-route');
     }
   }
-  if (manifest.injections?.length && !targets) throw new Error('missing-installed-injection-targets');
+  if (legacySelection && manifest.injections?.length && !targets) throw new Error('missing-installed-injection-targets');
 }
 export async function recordPromptBaseline(root) {
   const files = await inventoryPromptAssets(root);

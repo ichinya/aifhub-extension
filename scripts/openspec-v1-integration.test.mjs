@@ -1,5 +1,6 @@
 // openspec-v1-integration.test.mjs - integration coverage for OpenSpec-native mode
 import { afterEach, describe, it } from 'node:test';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 import assert from 'node:assert/strict';
 import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -212,7 +213,7 @@ async function writePassingCoverageEvidence(rootDir, changeId) {
         missing: 0,
         not_applicable: 0
       },
-      sources: [],
+      sources: await coverageSources(rootDir, changeId),
       stale: false,
       diagnostics: [],
       warnings: [],

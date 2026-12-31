@@ -1,14 +1,14 @@
 ---
 name: aif-analyze
-description: Bootstrap project context. Resolves localization and stack, creates/updates config.yaml, rules/base.md, and REVIEW.md, then checks DESCRIPTION and guides core skill execution.
+description: Bootstrap project context. Resolves localization and stack, updates config.yaml, configured base rules and review policy, then checks DESCRIPTION and guides core skill execution.
 allowed-tools: Read Write Edit Glob Grep Bash(mkdir *) Bash(ai-factory aifhub-analyze-config-diff *) Bash(ai-factory aifhub-review-policy *) Bash(ai-factory aifhub-memory-tools *) Bash(ai-factory aifhub-mode status --json) Bash(node --input-type=module -e *openspec-runner.mjs*) Bash(rg --version) Bash(uv --version) Bash(graphify --version) Bash(graphify --help) Bash(codex-agent-mem-policy --help) Bash(codex-agent-mem-smoke --help) Bash(codegraph --version) Bash(codegraph --help) Bash(codegraph status) Bash(ctx7 --version) Bash(npx --no-install ctx7 --help) Bash(openspec init --tools none) Skill AskUserQuestion Questions
-version: 0.24.0
+version: 0.24.1
 author: ichi
 ---
 
 # AIF Analyze
 
-Read [tool selection and artifact ownership](../shared/TOOLS.md) before choosing artifact paths or lifecycle instructions.
+Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. In a verified AIFHub source checkout, use `skills/shared/TOOLS.md` from the repository root.
 
 Bootstrap project context for AI Factory. This skill prepares configuration and rules, then checks core artifacts and guides the next core skills.
 
@@ -17,10 +17,10 @@ Bootstrap project context for AI Factory. This skill prepares configuration and 
 | Artifact | Owner | This Skill |
 |----------|-------|------------|
 | `config.yaml` | **aif-analyze** | Creates/updates |
-| `rules/base.md` | **aif-analyze** | Creates if missing |
+| `rules.base` (default `.ai-factory/rules/base.md`) | **aif-analyze** | Creates if missing |
 | `reviews.policy_file` / review policy | **aif-analyze** | Registers the path and creates the scaffold if missing; preserves existing policy |
 | `paths.context` / project glossary | **aif-analyze** | Registers the path; creates or patch-updates only with explicit user opt-in |
-| `DESCRIPTION.md` | core `aif` | Checks existence, suggests the selected runtime invocation (`$aif` for `codex-app`, `/aif` for slash-command runtimes) if missing |
+| `DESCRIPTION.md` | core `aif` | Checks existence, suggests the selected runtime invocation (`$aif` for `codex-app`, prefix `/` joined to `aif` for slash-command runtimes) if missing |
 | `ARCHITECTURE.md` | core `aif-architecture` | Initiates the selected runtime invocation based on workflow flag |
 | `ROADMAP.md` | core `aif-roadmap` | Initiates the selected runtime invocation based on workflow flag |
 
@@ -50,7 +50,7 @@ Bootstrap project context for AI Factory. This skill prepares configuration and 
 - Keep file names, commands, and identifiers in English.
 - Choose the question format by runtime. See `skills/shared/QUESTION-TOOL.md` for the mapping:
   - Claude Code / Kilo CLI / OpenCode: use `question(questions: [...])`.
-  - Codex Default mode: use plain-text questions only (no form tool available).
+  - Codex Default mode: use a host question tool when available, otherwise plain text.
   - Codex Plan mode: use `request_user_input` only when the user already switched the session into Plan mode, and only for 1-3 short questions.
   - If Codex planning guidance needs Plan mode, recommend manual `/plan-mode` as a user action; do not imply this skill can switch modes itself.
   - Autonomous / subagent mode: do not ask interactive questions; record assumptions and blockers/open questions and return them to the parent.
@@ -89,7 +89,7 @@ then emit a non-blocking migration note:
 This project still contains legacy skill-context for `aif-*-plus`.
 Canonical workflow entries are runtime-specific:
 - codex-app: `$aif-explore`, `$aif-plan full`, `$aif-improve`, `$aif-implement`, `$aif-verify`, `$aif-fix`
-- slash-command runtimes: `/aif-explore`, `/aif-plan full`, `/aif-improve`, `/aif-implement`, `/aif-verify`, `/aif-fix`
+- slash-command runtimes: prefix each command above with `/` in place of `$`, keeping the skill name and arguments unchanged
 
 If docs or handoff notes mention `Explore`, `New`, `Apply`, or `Done`, treat them only as stage names.
 Do not present `/aif-new` or `/aif-apply` as current public commands.
@@ -105,7 +105,7 @@ Do not rewrite or delete those folders automatically in this skill.
 - Use [references/project-scan-checklist.md](references/project-scan-checklist.md) as the scan order.
 - Read existing `.ai-factory/*` context files before writing new content.
 - Prefer direct evidence from manifests, source layout, config files, and project docs.
-- Note the tech stack for rules/base.md generation.
+- Note the tech stack for base rule generation.
 
 ### Step 2.1: Optional Context/Memory Tool Recommendations
 
@@ -226,11 +226,11 @@ Before reading or preserving provider output, treat privacy as an explicit cavea
 Resolve the bootstrap/config mode before creating directories:
 
 - Use `openspec-native` mode when the user explicitly asks for `openspec-native`, `OpenSpec-native`, or OpenSpec artifact protocol bootstrap.
-- Use `openspec-native` mode when an existing `.ai-factory/config.yaml` has `aifhub.tools.openspec: true`.
+- Use `openspec-native` mode when the effective mode from `skills/shared/TOOLS.md` is OpenSpec (for example, `aifhub.tools.openspec: true`). Stop before writes on malformed switches.
 - Preserve the effective AI Factory artifact mode when OpenSpec is disabled. When the entire `aifhub.tools` mapping is absent, resolve the legacy marker as described in the shared tool contract before patching other settings.
 - If `.ai-factory/config.yaml` is missing and no artifact protocol was explicitly requested, ask one artifact protocol question before writing config or creating mode-specific directories.
   - Ask whether to enable OpenSpec (`openspec: true`) or leave it disabled (`openspec: false`). AI Factory remains active in both cases. Preserve independently requested HLV and Lekalo choices.
-  - Codex Default mode: ask a short plain-text artifact protocol question; do not use `question(...)`, `questionnaire(...)`, or `request_user_input`.
+  - Codex Default mode: ask the artifact protocol question through an available host question tool or in plain text. Never use the Plan-only `request_user_input`.
   - Codex Plan mode: use one `request_user_input` question only when the user already switched the session into Plan mode.
   - Claude Code / Kilo CLI / OpenCode: use `question(questions: [...])`.
   - Autonomous / subagent mode: do not ask; choose legacy `ai-factory` mode by default and report OpenSpec-native mode as an open question/blocker.
@@ -464,10 +464,9 @@ openspec:
 - If `reason` is `unsupported-node`, recommend using Node `>=20.19.0` for OpenSpec validation/archive.
 - If `scripts/openspec-runner.mjs` is missing, report that capability detection is unavailable and continue with degraded capability values.
 
-### Step 4: Create rules/base.md
+### Step 4: Create the configured base rules
 
-- Check if `.ai-factory/rules/base.md` exists.
-- **If missing**: Create rules directory and base.md.
+- Resolve `rules.base` from the configuration. Use `.ai-factory/rules/base.md` only when the key is absent. Reject unsafe paths. If the configured target is missing, create its parent directory and that file alone. Preserve existing rules.
 - Infer project-specific rules from codebase evidence:
   - Primary language and style conventions
   - Naming conventions (from existing code)
@@ -479,15 +478,15 @@ openspec:
     - Also inspect intentional nested conditionals such as framework lifecycle, parser/state-machine, or transaction branching; do not flatten those into generic "avoid nesting" advice.
     - Record the evidence paths and the concrete patterns observed. Never copy secrets or sensitive values into the rule or report.
     - Generate a `Control Flow` rule only when the evidence supports a project convention. If evidence is absent, mixed, or ambiguous, omit the section or report it as unresolved instead of inventing generic advice.
-    - Keep this project analysis in `.ai-factory/rules/base.md`. Do not add control-flow detection to the generated OpenSpec rules compiler; configured rule loading already composes base rules with generated rules.
+    - Keep this project analysis in the resolved `rules.base` file. Do not add control-flow detection to the generated OpenSpec rules compiler; configured rule loading already composes base rules with generated rules.
 - Use [references/rules-base-template.md](references/rules-base-template.md) as scaffold.
 - Fill placeholders with project-specific values, not generic advice.
 - Do NOT create optional area rules (api.md, frontend.md, etc.) — planning owns those when the active plan needs them.
-- If `.ai-factory/RULES.md` exists, treat it as additional project-level rules (do not overwrite it).
+- Read `paths.rules_file` as additional project rules. Default to `.ai-factory/RULES.md` only for an absent key. Never overwrite this file.
 
 ### Step 5: Ensure Directories Exist
 
-- After writing the accepted `aifhub.tools` switches, run `ai-factory aifhub-mode init --json`. This creates missing enabled-tool scaffolding and reuses existing HLV/OpenSpec projects. A true switch authorizes this initialization; do not stop at recommending setup when the tool is available. See [optional tools](../shared/TOOLS.md) for native HLV adopt effects and preservation rules.
+- After writing the accepted `aifhub.tools` switches, run `ai-factory aifhub-mode init --json`. This creates missing enabled-tool scaffolding and reuses existing HLV/OpenSpec projects. A true switch authorizes this initialization; do not stop at recommending setup when the tool is available. See the tool selection document above for native HLV adopt effects and preservation rules.
 - The helper also creates missing runtime-local `.gitignore` files containing `*` and `!.gitignore` for state/QA in both modes and generated rules when OpenSpec is enabled. It covers configured runtime paths and fixed defaults still used by existing writers. Preserve existing ignore files; do not overwrite user exceptions, modify the root `.gitignore`, or untrack existing files. Keep reusable QA scenarios and reviewed permanent results in durable documentation or plan material rather than transient QA directories.
 - Inspect root `project.yaml` as well as `.hlv/project.yaml`. Existing HLV projects may have root `human/`, `validation/` and `llm/` with custom paths and milestones; absence of `.hlv/` does not mean missing initialization. Preserve their contents and resolve paths from the existing project map. Do not call HLV reinit or convert their layout.
 - Report initialization as created, preserved, disabled or failed for each selected tool. A missing/unsupported HLV executable or conflicting/partial layout is an explicit setup failure, not successful bootstrap or a reason to overwrite existing files. Never install or upgrade HLV automatically.
@@ -520,7 +519,7 @@ openspec init --tools none
 ### Step 6: Check DESCRIPTION and Guide Core Skills
 
 - Check if `.ai-factory/DESCRIPTION.md` exists.
-- If missing: do not generate DESCRIPTION content in this skill; suggest the selected runtime invocation for `aif` first (`$aif` for `codex-app`, `/aif` for slash-command runtimes).
+- If missing: do not generate DESCRIPTION content in this skill; suggest the selected runtime invocation for `aif` first (`$aif` for `codex-app`, prefix `/` joined to `aif` for slash-command runtimes).
 - If DESCRIPTION exists and `workflow.analyze_updates_architecture: true`, suggest or initiate the selected runtime invocation for `aif-architecture`.
 - If `workflow.architecture_updates_roadmap: true`, suggest or initiate the selected runtime invocation for `aif-roadmap`.
 - If automatic invocation is not available in the current runtime, provide explicit next commands to the user in order.
@@ -528,7 +527,7 @@ openspec init --tools none
 ### Step 7: Finish with Guided Handoff
 
 - Use the saved scope plus preferred language for the reply.
-- Mention created/updated files: `config.yaml`, `rules/base.md`, the configured review policy, and artifact status (`DESCRIPTION.md`, `ARCHITECTURE.md`, `ROADMAP.md`).
+- Mention created/updated files: `config.yaml`, the resolved `rules.base` file, the configured review policy, and artifact status (`DESCRIPTION.md`, `ARCHITECTURE.md`, `ROADMAP.md`).
 - If a `Control Flow` rule was generated, report the evidence paths and patterns that support it. If it was omitted or left unresolved, say that repository evidence was insufficient or mixed; do not substitute unsupported generic advice.
 - Report the resolved bootstrap mode.
 - Report the bootstrap mode selection source: existing config, explicit user request, first-bootstrap answer, or autonomous default.
@@ -545,10 +544,10 @@ openspec init --tools none
 - In `openspec-native` mode, include the OpenSpec capability object, degraded reason when present, version freshness (`version`, `latestReviewedVersion`, and `versionOutdated`), any non-blocking update recommendation, created/preserved skeleton directories, and the statement that OpenSpec skill installation was skipped by design.
 - In `openspec-native` mode, explicitly report whether `.ai-factory/state`, `.ai-factory/qa`, and `.ai-factory/rules/generated` were created or preserved.
 - Report what was invoked automatically versus what remains as manual next command.
-- If DESCRIPTION is missing, first recommended command must use the selected runtime invocation style: `$aif` for `codex-app`, `/aif` for slash-command runtimes.
-- When reporting next commands, use the selected runtime invocation style: `codex-app` runtime uses `$aif-explore`, `$aif-plan full`, `$aif-verify`, and other `$aif-*` skills; slash-command runtimes use `/aif-explore`, `/aif-plan full`, `/aif-verify`, and other `/aif-*` commands.
+- If DESCRIPTION is missing, first recommended command must use the selected runtime invocation style: `$aif` for `codex-app`, prefix `/` joined to `aif` for slash-command runtimes.
+- When reporting next commands, use the selected runtime invocation style: `codex-app` runtime uses `$aif-explore`, `$aif-plan full`, `$aif-verify`, and other `$aif-*` skills; slash-command runtimes use the literal slash prefix `/` with the same names.
 - After bootstrap, describe the current public workflow as starting with the runtime-specific explore or plan invocation, not legacy `/aif-new`.
-- If a new plan is needed, recommend the runtime-specific plan command (`$aif-plan full` for `codex-app`, `/aif-plan full` for slash-command runtimes) as the canonical entrypoint.
+- If a new plan is needed, recommend the runtime-specific plan command (`$aif-plan full` for `codex-app`, prefix `/` joined to `aif-plan full` for slash-command runtimes) as the canonical entrypoint.
 - If handoff stage vocabulary is mentioned, explicitly mark it as a naming layer, not as slash commands.
 - If `aif-done` is mentioned, describe it as the explicit post-verify finalizer using the selected runtime invocation style, not as a legacy workflow alias.
 
@@ -663,8 +662,8 @@ reviews:
 ## Rules
 
 - Use evidence over assumptions.
-- Create/update `config.yaml`, `rules/base.md`, and the missing configured review-policy scaffold first.
-- Use OpenSpec-native mode only when explicitly requested, when existing config has `aifhub.tools.openspec: true`, or when the user selects `OpenSpec-native` in the first-bootstrap artifact protocol question.
+- Create/update `config.yaml`, the resolved `rules.base` file, and the missing configured review-policy scaffold first.
+- Use OpenSpec-native mode only when explicitly requested, when the effective configuration selects OpenSpec, or when the user selects `OpenSpec-native` in the first-bootstrap artifact protocol question.
 - Do not write a missing config with a default artifact protocol before first-bootstrap artifact protocol resolution completes.
 - In OpenSpec-native mode, use `detectOpenSpec()` from `scripts/openspec-runner.mjs` when available and treat missing or unsupported CLI as degraded capability, not failure.
 - In OpenSpec-native mode, AIFHub skills may request OpenSpec validation, status, instructions, and archive through `scripts/openspec-runner.mjs`; never install or depend on OpenSpec slash commands.
@@ -672,9 +671,9 @@ reviews:
 - Never install OpenSpec skills, slash commands, dependencies, or manifest entries.
 - Never treat missing OpenSpec validate/archive capability as bootstrap failure; report it as degraded OpenSpec capability and continue with the configured runtime/generated path layout.
 - Never generate DESCRIPTION directly in this skill.
-- If DESCRIPTION is missing, suggest the selected runtime invocation for `aif` first (`$aif` for `codex-app`, `/aif` for slash-command runtimes).
+- If DESCRIPTION is missing, suggest the selected runtime invocation for `aif` first (`$aif` for `codex-app`, prefix `/` joined to `aif` for slash-command runtimes).
 - Follow workflow flags to suggest or initiate the selected runtime invocation for `aif-architecture` and `aif-roadmap`.
-- Create `rules/base.md` with project-specific rules, not generic advice.
+- Create the resolved `rules.base` file with project-specific rules, not generic advice.
 - Create a missing safe `reviews.policy_file` from the review-policy template, defaulting to root `REVIEW.md`; preserve an existing policy during ordinary bootstrap.
 - Do NOT create optional area rules — planning owns those when needed.
 - Ensure all directory-valued config paths exist; never create file-valued settings such as `paths.context` or `reviews.policy_file` as directories.

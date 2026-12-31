@@ -1,14 +1,29 @@
 ## AIFHub Review Context Provider Override
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this block before the upstream `aif-review` body. When any rule below conflicts with the base skill text, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
 After config and language resolution, follow `skills/shared/REVIEW-POLICY.md` to resolve and load the configured durable project review policy.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
+
+### AIFHub gate output
+
+Use the machine output rules in `skills/shared/TOOLS.md` for this gate in both modes.
+
+Use the following pass example even if the upstream text recommends a commit. If the review validator fails, keep the blocking failure and record its actual reason in the blocker summary. Leave the entire suggestion null. Never recommend a commit or treat unvalidated candidates as confirmed defects.
+
+```aif-gate-result
+{"schema_version":1,"gate":"review","status":"pass","blocking":false,"blockers":[],"affected_files":[],"suggested_next":null}
+```
+
+```aif-gate-result
+{"schema_version":1,"gate":"review","status":"fail","blocking":true,"blockers":[{"id":"review-validation-failed","severity":"error","summary":"1 finding left unvalidated: validator response for item 1 violated the marked-item contract"}],"affected_files":["src/payments/retry.ts"],"suggested_next":null}
+```
 
 ### Goal
 
@@ -18,9 +33,7 @@ Keep `/aif-review` read-only while applying durable project review guidance and 
 
 Before resolving review scope, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
-- If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
+- Apply the effective mode in `skills/shared/TOOLS.md` before path selection.
 
 ### Project Review Policy
 
@@ -49,7 +62,7 @@ Do not let a code-quality pass erase or downgrade a plan/spec compliance finding
 
 ### Specialized review support
 
-When an authorized review benefits from independent focused questions, follow [specialized review support](../../skills/shared/REVIEW-DELEGATION.md). Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/REVIEW-DELEGATION.md`. Only the coordinating parent dispatches permitted support workers. Keep the two-pass order, exact target and complete coverage; reconcile evidence before the single existing verdict. Without subagents, perform the permitted review directly and describe its actual independence.
+When an authorized review benefits from independent focused questions, follow specialized review support. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/REVIEW-DELEGATION.md`. Only the coordinating parent dispatches permitted support workers. Keep the two-pass order, exact target and complete coverage; reconcile evidence before the single existing verdict. Without subagents, perform the permitted review directly and describe its actual independence.
 
 Do not add review sidecars solely because concurrency is available. Assign each permitted sidecar a distinct question and expected coverage, while preserving all user- or project-required independent roles.
 
@@ -61,7 +74,7 @@ Resolve the policy from the AIFHub extension root; in an installed project it is
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-review` is an optional read-only gate for one active OpenSpec change.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-review` is an optional read-only gate for one active OpenSpec change.
 
 Read context may include:
 
@@ -77,13 +90,8 @@ Read context may include:
 Context7 guidance:
 
 - Context7 is optional supporting documentation context for current library/API docs.
-- `/aif-review` may recommend that the user run Context7 manually outside AIFHub command ownership with commands such as `npx ctx7 library <name> <query>` and `npx ctx7 docs <libraryId> <query>`, or user-installed equivalents `ctx7 library <name> <query>` and `ctx7 docs <libraryId> <query>`.
-- Missing Context7, missing Node.js runtime support, missing provider access, or missing reviewed notes is degraded context, not a review failure.
-- If the user already configured Context7 MCP, available tools may include `resolve-library-id` plus a docs retrieval tool named `get-library-docs` or `query-docs`; use them only as optional read-only documentation context.
-- Do not install `ctx7` or `@upstash/context7-mcp`, run `ctx7`, run `ctx7 setup`, add Context7 dependencies or manifest entries, add Context7 MCP templates to `extension.json`, mutate `.mcp.json`, `.cursor/mcp.json`, `.opencode.json`, agent rules, or agent skills, or start/register Context7 MCP automatically.
+- For Context7 first read `.ai-factory/extensions/aifhub-extension/skills/shared/CONTEXT7.md`.
 - Treat Context7 output as supporting context only. Findings must be source-grounded in changed files, canonical OpenSpec artifacts, generated rules, runtime state, QA evidence, package files in the repository, or other direct repository evidence.
-- Do not store raw Context7 output, MCP transcripts, API responses, setup output, or generated provider configuration under `openspec/changes/<change-id>/`, `openspec/specs/`, `.ai-factory/rules/generated/`, or `.ai-factory/qa/<change-id>/`.
-- Do not persist `CONTEXT7_API_KEY`, API keys, tokens, raw authorization headers, credential helper output, private provider diagnostics, private backend diagnostics, or unreviewed sensitive output in `.ai-factory/`, `openspec/`, docs, runtime state, QA evidence, generated rules, or Context7 reference copies.
 
 Write boundaries:
 
@@ -94,7 +102,8 @@ Write boundaries:
 #### Advisory claim evidence check (opt-in, preview only)
 
 - OpenSpec-native only; legacy classic mode never runs this scan. This scan is advisory context, separate from review findings and from the upstream validator: it never changes, removes, or re-ranks a `keep|modify|drop` finding, and it never becomes a second gate or an `aif-gate-result`. The semantic stage without a live provider reports an honest `not_run`.
-- Run the scan only when the user enabled it (`aifhub.claimEvidence.enabled: true`); never enable it automatically and skip it entirely without an explicit opt-in. Invoke only the installed command, without `--write` — this hook is a preview and writes nothing; persisting an observation is a separate authorized writer action (`ai-factory aifhub-claim-evidence-check --write`) taken only on an explicit user request:
+- Require explicit `aifhub.claimEvidence.enabled: true`. Never enable it automatically.
+- Preview without `--write`. Persist only on a separate explicit user request.
 
 ```bash
 ai-factory aifhub-claim-evidence-check --change <change-id> --enabled true --stdin --json
@@ -146,4 +155,4 @@ When OpenSpec-native mode is not enabled, preserve upstream review behavior and 
 - Include provider context in evidence only when it materially influenced a finding.
 - Include review policy state and its normalized project-relative path in human-readable evidence when it materially influenced the review; do not copy policy contents.
 - If Context7 or Graphify was unavailable or not used, mention it only when relevant to residual risk.
-- End with the upstream `aif-gate-result` contract for `/aif-review`.
+- End with exactly one `aif-gate-result` for `/aif-review` using the AIFHub gate output rules above.

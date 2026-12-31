@@ -695,3 +695,37 @@ describe('QA stage-2 rerun vocabulary (#270)', () => {
   }
   });
 });
+
+describe('R1 audit mandatory gates', () => {
+  it('distinguishes publication integrity from acceptance of required security', async () => {
+    const f = await fixture('openspec', ['verify', 'rules', 'security']);
+    await f.prepare();
+    await f.record('verify');
+    await f.record('rules');
+    await f.record('security', { markdown: gateBody('security', 'fail') });
+    const publication = await f.publish();
+    assert.equal(publication.accepted, false);
+    const current = await f.inspect({ requirePublication: true });
+    assert.equal(current.state, 'valid');
+    assert.deepEqual(current.failed_required_gates, ['security']);
+  });
+});
+
+for (const missing of ['review', 'security']) {
+  it('PR328-R9-rejects an old ' + missing + ' PASS outside the current publication', async () => {
+    const f = await fixture('openspec', ['verify', 'rules', missing === 'review' ? 'security' : 'review']);
+    await mkdir(path.join(f.rootDir, f.qa), { recursive: true });
+    await writeFile(path.join(f.rootDir, f.qa, missing + '.md'), gateBody(missing));
+    await f.ready();
+    const summary = await buildHandoffGateSummary({ ...f.options, stage: 'review',
+      resolveActiveChange: async () => ({ ok: true, changeId: 'sample', qaPath: path.join(f.rootDir, f.qa), warnings: [] }),
+      collectGeneratedRules: async () => ({ generatedRules: [], warnings: [], errors: [] }),
+      readOpenSpecCoverageMatrix: async () => ({ exists: true, ok: true, stale: false, coverage: { status: 'pass' }, diagnostics: [] }) });
+    assert.equal(summary.blocking, true);
+    assert.equal(summary.gates[missing], 'warn');
+    assert.equal(summary.suggested_next, 'ai-factory aifhub-qa-manifest inspect --change sample --json');
+    const diagnostic = summary.diagnostics.find(d => d.code === 'evidence-not-published');
+    assert.ok(diagnostic.message.includes(missing));
+    assert.match(diagnostic.message, /prepare.*record.*publish/i);
+  });
+}

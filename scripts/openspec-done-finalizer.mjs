@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // openspec-done-finalizer.mjs - shared OpenSpec done/finalization runtime helpers
 import { execFile } from 'node:child_process';
-import { evaluateQaBinding } from './qa-bound-evidence.mjs';
+import { evaluateQaBinding, qaFinalizationBlocker } from './qa-bound-evidence.mjs';
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureRuntimeGitignore } from './runtime-gitignore.mjs';
@@ -21,6 +21,7 @@ import {
 } from './openspec-runner.mjs';
 import { inventoryOpenSpecChanges, reconcileOpenSpecGeneratedRules } from './openspec-rules-compiler.mjs';
 import {
+  assessDoneVerification,
   readLatestVerificationEvidence as defaultReadLatestVerificationEvidence
 } from './openspec-verification-context.mjs';
 import {
@@ -39,6 +40,7 @@ import {
   summarizeOpenSpecCoverage
 } from './openspec-coverage-matrix.mjs';
 import {
+  archivePolicyError,
   readOpenSpecPolicy,
   readOpenSpecRulesGateEvidence
 } from './openspec-policy.mjs';
@@ -296,17 +298,14 @@ export async function finalizeOpenSpecChange(options = {}) {
 
   const binding = await (options.evaluateQaManifest ?? evaluateQaBinding)({ ...options, rootDir,
     requirePublication: true, changeId: context.changeId, qaDir: toPosix(path.relative(rootDir, context.paths.qa)) });
-  if (binding.enrolled && binding.state !== 'valid') {
+  const blocker = qaFinalizationBlocker(binding);
+  if (blocker) {
     return createFinalizeFailure({ context, readiness, workingTree,
       archive: createSkippedArchiveSummary(context.changeId, options, 'qa-manifest-blocked'),
-      errors: [{ code: binding.code, message: `Fresh QA binding before archive: ${binding.state}.` }] });
+      errors: [blocker] });
   }
 
-  const archive = await archiveChangeWithOpenSpec(context.changeId, {
-    ...options,
-    rootDir,
-    policy: context.effectivePolicy
-  });
+  const archive = await archiveChangeWithOpenSpec(context.changeId, { ...options, rootDir });
 
   const baseResult = {
     ok: archive.ok,
@@ -565,103 +564,12 @@ export async function assertVerificationPassed(changeId, options = {}) {
     rootDir
   });
 
-  if (!evidence?.verify?.exists) {
+  const decision = assessDoneVerification(normalized.changeId, evidence);
+  if (decision.status === 'fail') {
     return createVerificationFailure({
       changeId: normalized.changeId,
-      code: 'verification-evidence-missing',
-      message: `Run /aif-verify ${normalized.changeId} before /aif-done.`,
-      evidence
-    });
-  }
-
-  if (evidence.changeId !== null && evidence.changeId !== undefined && evidence.changeId !== normalized.changeId) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-ambiguous',
-      message: 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.',
-      evidence
-    });
-  }
-
-  if (Array.isArray(evidence.errors) && evidence.errors.length > 0) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-not-passed',
-      message: 'Refusing to archive because verification did not pass.',
-      evidence
-    });
-  }
-
-  const validation = evidence.validation;
-  if (validation === null || validation === undefined) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-ambiguous',
-      message: 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.',
-      evidence
-    });
-  }
-
-  if (!validation.ok) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-not-passed',
-      message: 'Refusing to archive because verification did not pass.',
-      evidence
-    });
-  }
-
-  const verifyContent = evidence.verify.content ?? '';
-  const gate = getVerificationGate(evidence, verifyContent);
-  if (gate.missing) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-gate-missing',
-      message: 'Verification evidence is missing the final aif-gate-result block for the verify gate.',
-      evidence
-    });
-  }
-
-  if (!gate.ok) {
-    if (isLegacySuggestedNextOnPassReceipt(gate)) {
-      return createVerificationFailure({
-        changeId: normalized.changeId,
-        code: 'verification-gate-legacy-suggested-next',
-        message: 'Verification evidence contains a passing gate block with a non-null suggested_next written before or without following the null-on-pass contract; rerun /aif-verify once to rewrite the receipt.',
-        evidence
-      });
-    }
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-gate-invalid',
-      message: 'Verification evidence contains an invalid final aif-gate-result block for the verify gate.',
-      evidence
-    });
-  }
-
-  if (gate.result.status === 'fail') {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-gate-failed',
-      message: 'Refusing to archive because the latest verify gate result failed.',
-      evidence
-    });
-  }
-
-  if (/\bCode verification:\s*(PENDING|BLOCKED)\b/i.test(verifyContent)) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-ambiguous',
-      message: 'Verification evidence is ambiguous; rerun /aif-verify before finalizing.',
-      evidence
-    });
-  }
-
-  if (/\b(Verdict|Code verification|OpenSpec validation|\/aif-verify):\s*FAIL\b/i.test(verifyContent)) {
-    return createVerificationFailure({
-      changeId: normalized.changeId,
-      code: 'verification-not-passed',
-      message: 'Refusing to archive because verification did not pass.',
+      code: decision.code,
+      message: decision.message,
       evidence
     });
   }
@@ -998,6 +906,11 @@ export async function archiveChangeWithOpenSpec(changeId, options = {}) {
     return archive;
   }
 
+  const archiveError = archivePolicyError(policy);
+  if (archiveError) {
+    return createArchiveFailure({ changeId: normalized.changeId, skipSpecs, error: archiveError });
+  }
+
   const detectOpenSpec = options.detectOpenSpec ?? defaultDetectOpenSpec;
   const detection = await detectOpenSpec(createRunOptions(options, rootDir));
 
@@ -1016,7 +929,12 @@ export async function archiveChangeWithOpenSpec(changeId, options = {}) {
   }
 
   const preArchiveStatus = await readPreArchiveStatus(normalized.changeId, options, rootDir);
-  if (preArchiveStatus !== null && preArchiveStatus.ok === false && !policy.allowWarnOnDone?.openspecStatus) {
+  // Detection and status can wait on another process. Check admission again
+  // with the current policy and publication before invoking the mutating CLI.
+  const currentPolicy = options.policy ?? await readOpenSpecPolicy({ ...options, rootDir });
+  const denied = archivePolicyError(currentPolicy);
+  if (denied) return createArchiveFailure({ changeId: normalized.changeId, skipSpecs, error: denied });
+  if (preArchiveStatus !== null && preArchiveStatus.ok === false && !currentPolicy.allowWarnOnDone?.openspecStatus) {
     const archive = createArchiveFailure({
       changeId: normalized.changeId,
       skipSpecs,
@@ -1041,6 +959,14 @@ export async function archiveChangeWithOpenSpec(changeId, options = {}) {
     archiveOptions.noValidate = true;
   }
 
+  const binding = await (options.evaluateQaManifest ?? evaluateQaBinding)({
+    ...options, rootDir, changeId: normalized.changeId, requirePublication: true,
+    // The binding takes the resolved namespace. The writer takes its parent.
+    qaDir: toPosix(path.relative(rootDir, resolveQaPath(rootDir, normalized.changeId, options)))
+  });
+  const blocker = qaFinalizationBlocker(binding);
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R2] archive admission', blocker?.code ?? 'allowed');
+  if (blocker) return createArchiveFailure({ changeId: normalized.changeId, skipSpecs, error: blocker });
   const rawArchive = await archiveOpenSpecChange(normalized.changeId, archiveOptions);
   const archive = normalizeArchiveResult(normalized.changeId, rawArchive, {
     rootDir,
@@ -1735,7 +1661,8 @@ function createVerificationFailure({ changeId, code, message, evidence }) {
     errors: [
       {
         code,
-        message
+        message,
+        ...(evidence?.verify?.path ? { path: evidence.verify.path } : {})
       }
     ]
   };
@@ -2023,12 +1950,19 @@ function createCommitMessage(changeId) {
   return `feat: finalize ${changeId}`;
 }
 
+function verificationLabel(verification) {
+  const status = verification?.gateResult?.result?.status;
+  const label = verification?.passed ? (status === 'warn' ? 'WARN' : 'PASS') : 'FAIL';
+  if (process.env.DEBUG_FIX) console.error('[FIX:R4] verification summary', status, label);
+  return label;
+}
+
 function createPrSummary({ changeId, context, archive, readiness }) {
   const validationState = summarizeValidationState(context?.verification?.validation);
   const codeState = summarizeCodeState(context?.verification?.verify?.content);
   const coverageState = context?.coverage?.status ? context.coverage.status.toUpperCase() : 'UNKNOWN';
   const readinessState = readiness?.status ? String(readiness.status).toUpperCase() : 'UNKNOWN';
-  const verificationState = context?.verification?.passed ? 'PASS' : 'FAIL';
+  const verificationState = verificationLabel(context?.verification);
   return [
     '## Summary',
     '',
@@ -2064,7 +1998,7 @@ function renderDoneMarkdown(changeId, summary) {
   const context = summary.context ?? {};
   const archive = summary.archive ?? {};
   const readiness = summary.readiness ?? null;
-  const verificationGate = context?.verification?.passed ? 'PASS' : 'FAIL';
+  const verificationGate = verificationLabel(context?.verification);
   const finalizationStatus = summary.status ?? (summary.ok ? 'PASS' : 'FAIL');
   const canonicalPaths = collectCanonicalArtifactPaths(context.canonicalArtifacts);
   const qaEvidencePaths = collectQaEvidencePaths(changeId, context.verification, context.coverage, readiness);

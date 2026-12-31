@@ -2,6 +2,8 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -550,4 +552,79 @@ describe('OpenSpec coverage matrix', () => {
     assert.ok(raw.sources.some((source) => source.path === 'openspec/changes/add-oauth/tasks.md'));
     assert.ok(raw.sources.every((source) => /^[a-f0-9]{64}$/.test(source.sha256)));
   });
+});
+
+it('keeps the task-design example traceable without borrowing evidence from child bullets', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  await writeFixture(rootDir, '.ai-factory/state/add-oauth/implementation/run-001.md', '');
+  const design = await readFile(new URL('../skills/shared/TASK-DESIGN.md', import.meta.url), 'utf8');
+  const example = design.split(/\r?\n/).find(line => line.startsWith('- [ ] 1.1 ') && line.includes('OAuth login'));
+  assert.ok(example, 'missing traceable OpenSpec example');
+  const check = async text => {
+    await writeFixture(rootDir, 'openspec/changes/add-oauth/tasks.md', text);
+    return (await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth', policy: 'strict' })).requirements[0];
+  };
+  const nested = await check('- [ ] 1.1 Check behavior\n  - ' + example.slice(10));
+  assert.deepEqual(nested.tasks, []);
+  assert.notEqual(nested.status, 'covered');
+  assert.match(example, /src\/auth\/login\.ts.*tests\/auth\/login\.test\.ts/);
+  const result = await check(example);
+  assert.deepEqual(result.tasks, ['1.1']);
+  assert.ok(result.implementation_evidence.includes('src/auth/login.ts'));
+  assert.ok(result.test_evidence.includes('tests/auth/login.test.ts'));
+  assert.equal(result.status, 'covered');
+});
+
+it('R3 audit rejects a matrix copied from another change', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  await createChange(rootDir, 'another');
+  const matrix = await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth',
+    policy: 'strict', generatedRules: await createGeneratedRules(rootDir) });
+  await writeFixture(rootDir, '.ai-factory/qa/another/coverage.json', JSON.stringify(matrix));
+  const result = await readOpenSpecCoverageMatrix('another', { rootDir });
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some(d => d.code === 'coverage-change-id-mismatch'));
+});
+
+it('R3 audit invalidates a matrix after a delta spec is added or sources are omitted', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  const matrix = await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth',
+    policy: 'strict', generatedRules: await createGeneratedRules(rootDir) });
+  await writeOpenSpecCoverageMatrix('add-oauth', matrix, { rootDir });
+  const latest = () => readOpenSpecCoverageMatrix('add-oauth', { rootDir });
+  assert.equal((await latest()).stale, false);
+  await writeFixture(rootDir, 'openspec/changes/add-oauth/specs/added/spec.md', '# New delta\n');
+  assert.equal((await latest()).stale, true);
+  await writeOpenSpecCoverageMatrix('add-oauth', { ...matrix, sources: [] }, { rootDir });
+  assert.equal((await latest()).stale, true);
+});
+
+it('PR328-R12-staleness reads each recorded source once without opening unrelated base specs', async () => {
+  const rootDir = await createTempRoot();
+  await createChange(rootDir);
+  const matrix = await buildOpenSpecCoverageMatrix({ rootDir, changeId: 'add-oauth',
+    policy: 'strict', generatedRules: await createGeneratedRules(rootDir) });
+  await writeOpenSpecCoverageMatrix('add-oauth', matrix, { rootDir });
+  const unrelated = await writeFixture(rootDir, 'openspec/specs/unrelated/spec.md', '# Unrelated\n');
+  const opened = [];
+  const original = fsPromises.readFile;
+  try {
+    fsPromises.readFile = (file, ...args) => {
+      opened.push(file);
+      return original(file, ...args);
+    };
+    syncBuiltinESMExports();
+    assert.equal((await readOpenSpecCoverageMatrix('add-oauth', { rootDir })).stale, false);
+  } finally {
+    fsPromises.readFile = original;
+    syncBuiltinESMExports();
+  }
+  assert.ok(!opened.includes(unrelated), 'unexpected read of unrelated base spec');
+  for (const name of ['tasks.md', 'specs/auth/spec.md']) {
+    const file = path.join(rootDir, 'openspec/changes/add-oauth', name);
+    assert.equal(opened.filter(p => p === file).length, 1, name);
+  }
 });

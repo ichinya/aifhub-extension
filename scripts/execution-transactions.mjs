@@ -5,10 +5,14 @@ import { executionId } from './execution-task-source.mjs';
 import { decode, envelope, hash, LEDGER_SCHEMA, RUN_SCHEMA, TX_SCHEMA, matchesLegacyPredecessor, validateLedger, validateRun, validateSource } from './execution-records.mjs';
 
 export const folderFor = id => `.ai-factory/state/${executionId(id)}/execution`;
-export async function names(store, relative) {
+// Each of the 1,000 runs can have an admission and an interrupt journal.
+// One additional journal covers the change's legacy upgrade.
+const RUN_LIMIT = 1000;
+const JOURNAL_LIMIT = 2 * RUN_LIMIT + 1;
+export async function names(store, relative, limit = RUN_LIMIT) {
   const target=await store.target(relative);
   const entries=await readdir(target,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
-  requireValue(entries.length<=1000,'execution-catalogue-full',true);
+  requireValue(entries.length<=limit,'execution-catalogue-full',true);
   for(const entry of entries) await store.target(`${relative}/${entry.name}`);
   return entries.sort((a,b)=>a.name.localeCompare(b.name));
 }
@@ -72,9 +76,11 @@ function journalPredecessors(transactions,folder) {
 }
 // Windows can briefly create a <JOURNAL>.JSON.tmp sibling while a real journal exists.
 async function journalEntries(store, directory) {
-  const entries = await names(store, directory);
-  if (process.platform !== 'win32') return entries;
+  const windows = process.platform === 'win32';
+  const entries = await names(store, directory, JOURNAL_LIMIT + (windows ? 1 : 0));
+  if (!windows) return entries;
   const unexpected = entries.filter(entry => !entry.isFile() || !entry.name.endsWith('.json'));
+  requireValue(entries.length <= JOURNAL_LIMIT || unexpected.length === 1, 'execution-catalogue-full', true);
   if (unexpected.length !== 1) return entries;
   const [sidecar] = unexpected;
   if (!sidecar.isFile() || !/^[0-9A-F]{64}\.JSON\.tmp$/.test(sidecar.name)) return entries;
@@ -98,7 +104,7 @@ async function journalEntries(store, directory) {
     await delay(Math.min(20, remaining));
   }
 
-  const current = await names(store, directory);
+  const current = await names(store, directory, JOURNAL_LIMIT);
   const expected = entries.filter(entry => entry !== sidecar);
   const stable = current.length === expected.length &&
     current.every((entry, index) => entry.isFile() && entry.name === expected[index].name);
@@ -141,16 +147,18 @@ export async function pendingTransactions(store) {
 }
 export async function publish(store, folder, id, action, input, records, response, options={}) {
   const filename=`${folder}/transactions/${identifier(id)}.json`;
-  let tx=await readTransaction(store,folder,id);
+  const {transactions,predecessors}=await journalHistory(store,folder);
+  let tx=transactions.find(item=>item.id===id);
   const recovering=tx?.state==='prepared';
   if(tx) {
     requireValue(tx.action===action && tx.input_digest===digest(input),'transaction-conflict',true);
     if(tx.state==='applied')return {...tx.response,replay:true,historical:true};
   } else {
+    if(process.env.LOG_LEVEL==='debug')console.error('[FIX:R11] transaction count',transactions.length);
+    requireValue(transactions.length<JOURNAL_LIMIT,'execution-catalogue-full',true);
     const writes=[];
     for(const [relative,record] of records) writes.push({path:relative,before:await store.textFile(relative),after:envelope(record)});
     tx={schema:TX_SCHEMA,id,action,input_digest:digest(input),writes,response,state:'prepared'};
-    const predecessors=(await journalHistory(store,folder)).predecessors;
     validateTransaction(tx,folder,[...predecessors,...journalPredecessors([tx],folder)]);
     // Check every size and image before the first publication, including the journal.
     requireValue(Buffer.byteLength(envelope(tx))<=16*1024*1024,'state-too-large');
@@ -209,7 +217,7 @@ export async function catalogue(store) {
   const result=[];
   for(const entry of await names(store,'.ai-factory/state')) if(entry.isDirectory()) {
     const found=await history(store,executionId(entry.name)); result.push(...found.runs);
-    requireValue(result.length<=1000,'execution-catalogue-full',true);
+    requireValue(result.length<=RUN_LIMIT,'execution-catalogue-full',true);
   }
   return result;
 }

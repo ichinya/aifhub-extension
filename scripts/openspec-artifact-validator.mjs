@@ -16,6 +16,7 @@ import {
   collectGeneratedRules
 } from './openspec-execution-context.mjs';
 import {
+  matchesVerificationChange,
   readLatestVerificationEvidence as defaultReadLatestVerificationEvidence
 } from './openspec-verification-context.mjs';
 import {
@@ -455,18 +456,18 @@ async function inspectVerificationEvidence(changeId, options) {
   const qaAbsolutePath = path.isAbsolute(qaDir)
     ? path.join(qaDir, changeId)
     : path.join(options.rootDir, qaDir, changeId);
-  const validationExists = evidence?.ok === true || evidence?.validation !== null && evidence?.validation !== undefined;
+  const validationExists = evidence?.validation != null;
+  const validationMatches = matchesVerificationChange(changeId, evidence);
   const verifyExists = evidence?.verify?.exists === true;
 
   checks.push(createCheck({
     id: 'qa-openspec-validation-present',
-    status: validationExists ? evidence.validation?.ok === false ? 'fail' : 'pass' : 'fail',
+    status: validationMatches && evidence?.validation?.ok === true ? 'pass' : 'fail',
     path: `${qaPath}/openspec-validation.json`,
-    message: validationExists
-      ? evidence.validation?.ok === false
-        ? 'OpenSpec validation evidence exists but reports failure.'
-        : 'OpenSpec validation evidence is present.'
-      : 'OpenSpec validation evidence is missing.'
+    message: !validationExists ? 'OpenSpec validation evidence is missing.'
+      : !validationMatches ? 'OpenSpec validation evidence belongs to a different change.'
+      : evidence.validation.ok !== true ? 'OpenSpec validation evidence exists but reports failure.'
+      : 'OpenSpec validation evidence is present.'
   }));
 
   checks.push(createCheck({

@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import {
@@ -338,4 +340,73 @@ describe('roadmap change lifecycle helper', () => {
     assert.doesNotMatch(publicText, new RegExp(rootDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
     assert.doesNotMatch(publicText, /private-token|raw proposal|# Roadmap/i);
   });
+});
+
+it('R4 audit serializes competing replacements and allows the losing writer to retry', async () => {
+  const rootDir = await createProject();
+  const file = await writeRoadmap(rootDir, '# Roadmap\n');
+  const ids = ['first-change', 'second-change'];
+  let release;
+  let arrived = 0;
+  const barrier = new Promise(resolve => { release = resolve; });
+  const update = (changeId, beforeReplace) => updateLifecycle(rootDir, {
+    changeId, evidencePath: 'openspec/changes/' + changeId + '/proposal.md', beforeReplace
+  });
+  const results = await Promise.all(ids.map(id => update(id, async () => {
+    if (++arrived === 2) release();
+    await barrier;
+  })));
+  assert.deepEqual(results.map(r => r.status).sort(), ['handoff', 'updated']);
+  const loser = results.findIndex(r => r.status === 'handoff');
+  assert.equal(results[loser].reason, 'roadmap-source-conflict');
+  assert.ok((await readFile(file, 'utf8')).includes(ids[1 - loser]));
+  assert.equal((await update(ids[loser])).status, 'updated');
+  const result = await readFile(file, 'utf8');
+  for (const id of ids) assert.ok(result.includes(id));
+  assert.deepEqual((await readdir(path.dirname(file))).filter(name => /\.(tmp|lock)$/.test(name)), []);
+});
+
+it('R4 audit respects a lock held by another writer', async () => {
+  const rootDir = await createProject();
+  const file = await writeRoadmap(rootDir, '# Roadmap\n');
+  const lock = file + '.lock';
+  await mkdir(lock);
+  assert.equal((await updateLifecycle(rootDir)).reason, 'roadmap-source-conflict');
+  assert.deepEqual(await readdir(lock), []);
+  assert.equal(await readFile(file, 'utf8'), '# Roadmap\n');
+});
+
+it('PR328-R7-recovers after a real writer exits with the roadmap lock held', async () => {
+  const rootDir = await createProject();
+  const file = await writeRoadmap(rootDir, '# Roadmap\n');
+  const writer = `
+    import { updateRoadmapChangeLifecycle } from ${JSON.stringify(new URL('./roadmap-change-lifecycle.mjs', import.meta.url).href)};
+    console.error = message => {
+      if (message === '[FIX:R4] roadmap lock acquired') process.exit(91);
+    };
+    await updateRoadmapChangeLifecycle(JSON.parse(process.argv[1]));
+  `;
+  const options = { rootDir, roadmapPath: ROADMAP_PATH, proposalContent: DEFAULT_PROPOSAL,
+    changeId: CHANGE_ID, localState: 'planned', evidencePath: 'openspec/changes/' + CHANGE_ID + '/proposal.md' };
+  const crash = spawnSync(process.execPath, ['--input-type=module', '--eval', writer, JSON.stringify(options)], {
+    encoding: 'utf8', env: { ...process.env, LOG_LEVEL: 'debug' }, timeout: 15000
+  });
+  assert.equal(crash.status, 91, crash.stderr);
+  assert.equal(await readFile(file, 'utf8'), '# Roadmap\n');
+  assert.equal((await updateLifecycle(rootDir)).status, 'updated');
+  assert.ok((await readFile(file, 'utf8')).includes(CHANGE_ID));
+  await assert.rejects(readdir(file + '.lock'), { code: 'ENOENT' });
+});
+
+it('PR328-R7-preserves live, foreign and ambiguous lock owners', async () => {
+  const host = createHash('sha256').update(os.hostname()).digest('hex');
+  for (const owner of [host + '-' + process.pid + '-' + randomUUID(), '0'.repeat(64) + '-1-' + randomUUID(), 'unknown']) {
+    const rootDir = await createProject();
+    const file = await writeRoadmap(rootDir, '# Roadmap\n');
+    const lock = file + '.lock';
+    await mkdir(path.join(lock, owner), { recursive: true });
+    assert.equal((await updateLifecycle(rootDir)).reason, 'roadmap-source-conflict');
+    assert.deepEqual(await readdir(lock), [owner]);
+    assert.equal(await readFile(file, 'utf8'), '# Roadmap\n');
+  }
 });

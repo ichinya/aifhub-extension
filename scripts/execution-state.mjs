@@ -205,6 +205,15 @@ export async function executionCommand(action,input,options={}) {
       requireValue(!readOnly && pending.length===1 && pending[0].folder===folder && pending[0].tx.id===txId && pending[0].tx.action===action && pending[0].tx.input_digest===digest(input),'pending-transaction',true);
       return publish(store,folder,txId,action,input,[],null,options);
     }
+    if(starting && prepared?.state==='prepared') {
+      // A competing recovery may have applied the journal while we waited.
+      // No fresh preflight was prepared, so only the same receipt is valid.
+      const current=await readTransaction(store,folder,txId);
+      if(process.env.LOG_LEVEL==='debug')console.error('[FIX:R12] admission replay',current?.state??'missing');
+      requireValue(current?.state==='applied' && current.action===action && current.input_digest===digest(input)
+        && same(current,{...prepared,state:'applied'}),'transaction-conflict',true);
+      return {...current.response,replay:true,historical:true};
+    }
     const h=await history(store,change); let run=id?h.runs.find(r=>r.run_id===id):null;
     if(action==='inspect') {
       if(id) {

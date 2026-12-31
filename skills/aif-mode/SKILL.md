@@ -6,13 +6,13 @@ disable-model-invocation: true
 allowed-tools: Read Write Grep Glob Bash(ai-factory aifhub-mode *) Bash(ai-factory aifhub-migrate-legacy-plans *) Bash(npm run validate) Bash(npm test)
 metadata:
   author: aifhub-extension
-  version: "1.4.0"
+  version: "1.4.1"
   category: workflow
 ---
 
 # AIF Mode
 
-Read [tool selection and artifact ownership](../shared/TOOLS.md) before choosing artifact paths or lifecycle instructions.
+Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. In a verified AIFHub source checkout, use `skills/shared/TOOLS.md` from the repository root.
 
 Switch or inspect `aifhub.tools.openspec` for an AIFHub Extension project. The `hlv` and `lekalo` booleans are independent and preserved by OpenSpec switching. This skill is user-invoked only because it can update `.ai-factory/config.yaml`, create runtime skeleton directories, run migration/export workflows, and write mode reports.
 
@@ -40,11 +40,11 @@ ai-factory aifhub-mode doctor --change <change-id> --json
 
 ## Invocation Style
 
-Use runtime-specific public invocations when instructing the user: selected `codex-app` runtime uses `$aif-mode` and other `$aif-*` skills, while slash-command runtimes use `/aif-mode` and other `/aif-*` commands.
+Use runtime-specific public invocations when instructing the user: selected `codex-app` runtime uses `$aif-mode` and other `$aif-*` skills, while slash-command runtimes use the literal prefix `/` joined to `aif-mode` or the requested skill name.
 
 ## Workflow
 
-1. Read `.ai-factory/config.yaml` and resolve `aifhub.tools.openspec`.
+1. Read `.ai-factory/config.yaml` and resolve the effective mode using `skills/shared/TOOLS.md`, including legacy fallback only when the tools mapping is absent.
    Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
 2. Run the matching CLI subcommand through `ai-factory aifhub-mode`; do not hand-edit mode artifacts.
 3. For OpenSpec-native operations, use AIFHub orchestration plus `scripts/openspec-runner.mjs` as the OpenSpec CLI adapter. Do not install or invoke OpenSpec slash commands.
@@ -148,7 +148,7 @@ Refresh derived or compatibility artifacts without changing mode.
 
 ### `doctor`
 
-Configured `aifhub.providers` are diagnosed independently of artifact protocol, only when the provider has a true `aifhub.tools` switch. False or an omitted tool skips discovery and diagnosis. Enabled providers default to `policy: required`. HLV uses version discovery, `doctor --json` without `--fix`, and `status --json`; detection/doctor never run `hlv check`, project gates, initialization, updates, sync, or evidence writes. Required unavailable/unsupported/failed providers block doctor; optional failures are degraded warnings. See [validation providers](../../docs/validation-providers.md).
+Configured `aifhub.providers` are diagnosed independently of artifact protocol, only when the provider has a true `aifhub.tools` switch. False or an omitted tool skips discovery and diagnosis. Enabled providers default to `policy: required`. HLV uses version discovery, `doctor --json` without `--fix`, and `status --json`; detection/doctor never run `hlv check`, project gates, initialization, updates, sync, or evidence writes. Required unavailable/unsupported/failed providers block doctor; optional failures are degraded warnings. See `.ai-factory/extensions/aifhub-extension/docs/validation-providers.md` from the consumer project root, or `docs/validation-providers.md` in a verified AIFHub source checkout.
 
 Read-only diagnostics for config marker, required configured directories, OpenSpec CLI capability, Node compatibility, active change ambiguity, generated rules, coverage matrix status, legacy artifacts in OpenSpec-native mode, OpenSpec validation when available, and archive readiness for `/aif-done`. Generated-rule membership checks cover the full active inventory; the 50-change cap applies only to expensive trace/hash reads. Orphan index entries/files, missing active membership, malformed index data, or managed-name collisions remain non-green until reconciliation. Optional `paths.context` and `reviews.policy_file` file states are not doctor diagnostics.
 
@@ -162,7 +162,7 @@ Use this only as supplemental diagnostic context when available. It is optional,
 
 ### `init`
 
-Run `ai-factory aifhub-mode init --json` after enabling tools, or `init --dry-run --json` to preview. It creates only missing scaffolding for true tool switches, without changing the switches. OpenSpec gets its config and canonical directories. HLV reuses root `project.yaml` or `.hlv/project.yaml` unchanged, including custom paths and active milestones. When neither exists, invoke installed HLV 1.1.0 `init --adopt` with the standard profile and shared `--agent agents` skills. Existing source, instructions and skill files are preserved; native adopt appends its generated-index ignore rule. Missing binaries and ambiguous, incomplete or unsafe layouts are setup errors. Initialization does not install or update binaries, run project validation gates or supply validation evidence. See [optional tools](../shared/TOOLS.md).
+Run `ai-factory aifhub-mode init --json` after enabling tools, or `init --dry-run --json` to preview. It creates only missing scaffolding for true tool switches, without changing the switches. OpenSpec gets its config and canonical directories. HLV reuses root `project.yaml` or `.hlv/project.yaml` unchanged, including custom paths and active milestones. When neither exists, invoke installed HLV 1.1.0 `init --adopt` with the standard profile and shared `--agent agents` skills. Existing source, instructions and skill files are preserved; native adopt appends its generated-index ignore rule. Missing binaries and ambiguous, incomplete or unsafe layouts are setup errors. Initialization does not install or update binaries, run project validation gates or supply validation evidence. See the tool selection document above.
 
 ## References
 

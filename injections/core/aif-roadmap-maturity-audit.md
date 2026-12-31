@@ -1,12 +1,13 @@
 ## AIFHub Roadmap Audit Override
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this extension guidance before the base `aif-roadmap` instructions. When any rule below conflicts with the upstream body, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### Goal
 
@@ -15,7 +16,7 @@ Treat `/aif-roadmap` as an evidence-based maturity audit for this extension work
 ### Required Context
 
 1. Read `.ai-factory/config.yaml` first.
-2. Read `.ai-factory/RULES.md` and `.ai-factory/rules/base.md` when present.
+2. Read the configured `paths.rules_file` and `rules.base` when present. Use `.ai-factory/RULES.md` and `.ai-factory/rules/base.md` only for absent keys.
 3. Read `.ai-factory/DESCRIPTION.md` and `.ai-factory/ARCHITECTURE.md` when present.
 4. Read the current `.ai-factory/ROADMAP.md` before editing it.
 5. Treat only explicit localization markers from `config.yaml` as saved memory for this skill.
@@ -23,7 +24,7 @@ Treat `/aif-roadmap` as an evidence-based maturity audit for this extension work
 
 ### OpenSpec-native evidence
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, roadmap audit may read OpenSpec-native evidence:
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), roadmap audit may read OpenSpec-native evidence:
 
 - `openspec/specs/**`
 - `openspec/changes/<change-id>/proposal.md`

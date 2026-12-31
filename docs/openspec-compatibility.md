@@ -312,6 +312,10 @@ Localization preferences collected before this choice are carried as pending con
 
 Action toggles such as `validateOnPlan`, `validateOnImprove`, `validateOnVerify`, `statusOnVerify`, `archiveOnDone`, `compileRulesOnSync`, and `validateOnSync` decide which operations are attempted. Policy flags such as `require*` and `allowWarnOnDone` decide whether missing, stale, failed, or warning-only evidence blocks a command.
 
+Comments after a mapping key such as `openspec: # project defaults` preserve the nested settings. With `archiveOnDone: false`, readiness reports `archive-disabled-by-policy` and the change stays active. Both readiness and finalization require a successful saved `openspec-validation.json` even if a fresh CLI check succeeds. An accepted `verify` warning stays visible as `WARN` in the final and PR summaries.
+
+Set `DEBUG_FIX=1` for diagnostic messages on stderr when investigating policy, verification, or consumer checks.
+
 The defaults keep planning and verification degraded-friendly while making `/aif-done` strict: verify can warn on missing CLI, generated rules, rules gate evidence, or coverage evidence; done requires current generated rules, a passing durable rules gate, current passing coverage, and archive-capable CLI unless config relaxes those requirements.
 
 ## Workflow Plan ID Policy
@@ -426,7 +430,7 @@ The schema URL now names 2.25.0. Both packages retain Git blob `a3d42681f43f644c
 
 - **Installation.** 2.24 adds transformer reconciliation for ZCode. AI Factory owns generated commands, shared skill migration, architecture options and Swarm. AIFHub reads the installed skills directory from the ledger. Swarm progress cannot accept an AIFHub task or finalize a change.
 - **Codex.** The installed skill uses `$aif-*` invocations. The consumer test renders expected Codex bytes from the upstream source before comparing each installed skill without its injection. Reference examples inside `aif-gate-result` fences preserve their protocol commands. Missing references, changed text and edited protocol commands fail the comparison.
-- **Updates.** AI Factory rewrites `.ai-factory.json` using its supported fields. For 2.23–2.25 the smoke test saves a manual dispatch preference and a plan agent with a timeout. It checks these fields after both updates and separately checks unknown YAML settings in `.ai-factory/config.yaml`. Keep custom settings outside the generated JSON ledger.
+- **Updates.** AI Factory rewrites `.ai-factory.json` using its supported fields. For 2.23–2.25 the smoke test saves a manual dispatch preference and a plan agent with a timeout. For the earlier targets it preserves a Codex MCP preference without launching an MCP server. It checks the preference after both updates and separately checks unknown YAML settings in `.ai-factory/config.yaml`. Keep custom settings outside the generated JSON ledger.
 - **Managed agents.** The consumer compares each TOML file with its source and verifies the ledger digests using AI Factory's path and file bytes. The targeted update starts from a tracked older version. AI Factory preserves local edits even with `--force`.
 - **Review and planning.** Explicit `/aif-improve +check` in Codex inherits session permissions. Configuration alone does not dispatch the validator. In 2.25, when automatic validation is unavailable, an unverified Suggestion yields a warning and an unverified Critical finding blocks review. The upstream review, risk-based test guidance, logging levels and model selection remain under AI Factory control. AIFHub keeps its own evidence and acceptance checks.
 
@@ -462,7 +466,7 @@ Compare API возвращает усечённую статистику (`+0/-0
 | Material surface | Факты | Вердикт |
 |---|---|---|
 | `schemas/extension.schema.json` | blob `a82b8a0b…` → `a3d42681f43f644c4f01d2daf80e56a01d1893aa` (8394 bytes); дельта аддитивна: optional `toolPermissions` (Claude Code-only), optional `agents[].homeSkillsDir`; текущий extension.json валиден против новой схемы | **adapter** (byte-sync + перепин; поле в манифесте не объявляется) |
-| `src/core/config.ts` (+11/−2) | `useSymlinks`, `skillSymlinks`; windsurf `.windsurf/skills` legacy default | **no-op** (наш runtime-скоуп codex+claude) |
+| `src/core/config.ts` (+11/−2) | `useSymlinks`, `skillSymlinks`, каталог `.windsurf/skills` | **adapter**. При обновлении Claude с `--symlinks` до материализации копий учитываем только прямые ссылки из `skillSymlinks.links` для установленного навыка на `.agents/skills/<имя>`. Сохраняем общую копию один раз. Подменённые цели блокируют обновление. |
 | `src/core/extension-ops.ts` (+23) | `applyExtensionToolPermissions`/`removeExtensionToolPermissions`; `resolveSkillTargets` select-option | **no-op** (нет деклараций `toolPermissions`) |
 | `src/core/extensions.ts` (+30) | парсинг/валидация `toolPermissions`, `homeSkillsDir` | **no-op** (поле не объявляется) |
 | `src/core/installer.ts` (+104) | `includeRequiredSkills`, `assertRequiredSkillTargetsSafe` (required-skill safety) | **retain** (поведенческая ре-проверка через smoke/core-matrix) |

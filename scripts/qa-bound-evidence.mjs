@@ -140,6 +140,7 @@ export async function evaluateQaBinding(options = {}) {
     const state = affected.length ? 'stale' : 'valid';
     return { ok: state === 'valid', enrolled: true, state, code: state === 'valid' ? 'qa-binding-valid' : 'gate-source-stale',
       affected_checks: sorted(affected), check_gates: Object.fromEntries(payload.checks.map(c => [c.id, c.gate])),
+      failed_required_gates: required.filter(gate => gates[gate]?.status === 'fail'),
       gates, selection, manifest_digest: manifest.manifest_digest,
       snapshot_digest: current.digest, reused: changed.length > 0 && material.length === 0,
       reuse_witnesses: Object.values(selected).filter(r => r.manifest_digest !== manifest.manifest_digest)
@@ -160,4 +161,14 @@ export async function readBoundGateEvidence(options = {}) {
     return { ...binding, ok: false, state: 'blocked', code: 'evidence-not-published' };
   }
   return { ...binding, semantic_status: gate.status };
+}
+
+// A valid binding proves custody even for negative results. Keep that distinction
+// for publishers and enforce mandatory verdicts at both archive boundaries.
+export function qaFinalizationBlocker(binding) {
+  if (!binding.enrolled) return null;
+  const failed = binding.failed_required_gates ?? [];
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R1] QA before archive', binding.state, failed.length);
+  if (binding.state !== 'valid') return { code: binding.code, message: `QA manifest binding: ${binding.state}.` };
+  return failed.length ? { code: 'required-gate-failed', message: `Required QA gates failed: ${failed.join(', ')}.` } : null;
 }

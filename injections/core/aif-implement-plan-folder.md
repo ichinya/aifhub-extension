@@ -4,13 +4,13 @@ Read `skills/shared/TOOLS.md` from the AIFHub extension root before choosing art
 
 Apply this block before the upstream `aif-implement` body. When any rule below conflicts with the base skill text, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
 Once artifact classification permits local execution, follow `skills/shared/TEST-QUALITY.md` before selecting or changing an automated check or a readiness wait. This applies to OpenSpec-native and classic legacy execution; preserve marker-first delegation and no-test fallbacks.
 
 Resolve the policy from the AIFHub extension root; in an installed project it is `.ai-factory/extensions/aifhub-extension/skills/shared/TEST-QUALITY.md`. Do not create a replacement policy in the consumer project.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### Goal and skill context
 
@@ -27,14 +27,16 @@ For legacy plan migration in an installed project, use the wrapper command `ai-f
 In Legacy AI Factory-only mode, classify the normalized project-relative plan entrypoint with `classifyLegacyPlanShape()` from `scripts/legacy-plan-migration.mjs` before folder-only detection, companion discovery, companion plan-file creation, execution metadata hydration, or any `status.yaml` write. Marker validation is first; known companion filenames are considered only after the classifier returns a classic shape.
 
 - For `ultra-valid`, stop all AIFHub companion logic and return the exact upstream handoff `/aif-implement <entrypoint>`. Do not create or synchronize a sibling `<plan-id>.md`, `task.md`, `context.md`, `rules.md`, `verify.md`, `status.yaml`, `explore.md`, or AIFHub task state; upstream owns the complete marked bundle atomically.
-- For `ultra-invalid` or `collision`, fail closed before any write and report only bounded `shape`, safe `entrypoint`, and classifier `code` values.
-- For `classic-pair` or `classic-folder-only`, continue with the classic companion rules below. An unrelated directory is not a plan.
-- Diagnostics may include only `shape`, safe project-relative `entrypoint`, and `handoff`; never include marker bodies, phase contents, request/research bodies, credentials, raw stdout, or raw stderr.
+- Stop before any write on `ultra-invalid` or `collision`.
+- Continue only on `classic-pair` or `classic-folder-only`.
+- Apply the legacy classification safeguards in `skills/shared/TOOLS.md`.
 
 ### OpenSpec-native mode
 
-For plan content, read only the canonical OpenSpec artifacts listed below. Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
+For plan content, read only the canonical OpenSpec artifacts listed below.
+Do not inspect or mutate `.ai-factory/plans/**` after an OpenSpec change resolves.
 Before resolving a change, reading canonical tasks, reconciling requirements, selecting execution form, dispatching, editing, updating progress, or writing traces, **read** `injections/references/aif-implement/openspec-native.md` from the extension root. Every rule there is mandatory for the applicable action, including migration detection, source authority, execution admission, development cycle, generated rules, roadmap deferral, and output.
+When recording accepted progress, preserve the complete checkbox line including its requirement and evidence paths. Return missing coverage links to the planning owner. A checked box alone does not establish coverage.
 
 ### Legacy AI Factory-only mode
 

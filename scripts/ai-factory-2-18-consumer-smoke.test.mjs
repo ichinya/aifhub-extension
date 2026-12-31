@@ -37,7 +37,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const tempRoots = [];
-const UI_LANGUAGE_RESOLUTION_CLAUSE = 'Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.';
+const UI_LANGUAGE_RESOLUTION_CLAUSE = 'The shared language policy overrides upstream UI defaults.';
 const REVIEW_UPSTREAM_SENTINEL = 'AIFHUB_REVIEW_UPSTREAM_SENTINEL';
 
 function sha256(value) {
@@ -163,7 +163,7 @@ function fakeImplementReference(version) {
     '---',
     '',
     '# Implement task',
-    ...(version === '2.25.0' ? ['Use /aif-verify. See skills/aif-verify.', '```aif-gate-result', '{"command":"/aif-fix"}', '```'] : []),
+    'Use /aif-verify. See skills/aif-verify.', '```aif-gate-result', '{"command":"/aif-fix"}', '```',
     '',
     implementFixtureShape === 'skill-only' || implementFixtureShape === 'other-reference' || implementFixtureShape === 'injection-only'
       ? '3.1.1: gate removed'
@@ -185,7 +185,7 @@ function fakeReviewBase(version) {
     '# aif-review',
     '',
     'Language: `en` (English)',
-    ...(version === '2.25.0' ? ['Review with /aif-review.'] : []),
+    'Review with /aif-review.',
     REVIEW_UPSTREAM_SENTINEL,
     ''
   ].join('\n');
@@ -255,7 +255,7 @@ async function ensureBaseSkill(projectDir, skillName, version, skillsDir = '.cod
   await writeFixture(
     projectDir,
     `${skillsDir}/${skillName}/SKILL.md`,
-    version === '2.25.0' ? content.replace('with /aif-review.', 'with $aif-review.') : content
+    content.replace('with /aif-review.', 'with $aif-review.')
   );
   if (skillName === 'aif-implement') {
     // Model the real installer copying the implement references architecture:
@@ -306,7 +306,7 @@ async function installFakeExtension(projectDir, sourceRoot) {
     ...(manifest.skills ?? []),
     ...(manifest.injections ?? []).map((entry) => entry.file),
     ...(manifest.agentFiles ?? []).map((entry) => entry.source),
-    ...(manifest.name === 'aifhub-extension' ? ['skills/shared', 'injections/references', 'docs/workflow-mechanics.md', 'docs/isolated-execution.md'] : [])
+    ...(manifest.name === 'aifhub-extension' ? ['skills/shared', 'injections/references', 'docs/workflow-mechanics.md', 'docs/isolated-execution.md', 'docs/validation-providers.md'] : [])
   ]);
   for (const assetPath of assetPaths) {
     await copyReferencedAsset(sourceRoot, installedRoot, assetPath);
@@ -863,6 +863,29 @@ describe('AI Factory 2.18/2.19 consumer compatibility smoke', () => {
       );
     });
   }
+
+  it('R5 detects a lost Codex preference after the AI Factory update', async () => {
+    const harness = await createHarness({
+      target: 'v222',
+      mutateInstalledReference: async ({ projectDir, stage }) => {
+        if (stage !== 'global-update') return;
+        const file = path.join(projectDir, '.ai-factory.json');
+        const ledger = await readJson(file);
+        delete ledger.agents.find(agent => agent.id === 'codex').mcp.playwright;
+        await writeJson(file, ledger);
+      }
+    });
+    const result = await runAiFactory218ConsumerSmoke({
+      toolchains: harness.toolchains,
+      extensionRoot: REPO_ROOT,
+      runner: harness.runner,
+      workspaceFactory: harness.workspaceFactory,
+      timeoutMs: 5_000,
+      evidence: 'deterministic'
+    });
+    assert.equal(result.status, SMOKE_STATUS.FAIL);
+    assert.equal(result.failure.code, 'ledger-preference-changed');
+  });
 
   it('detects a lost dispatch preference after the AI Factory update', async () => {
     const harness = await createHarness({

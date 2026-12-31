@@ -13,6 +13,7 @@ import {
 import {
   collectCanonicalChangeArtifacts,
   collectGeneratedRules,
+  listCoverageSourcePaths,
 } from './openspec-execution-context.mjs';
 import { getLatestGateResult } from './aif-gate-result.mjs';
 import { createMarkdownCodeMask } from './markdown-structural-markers.mjs';
@@ -227,8 +228,11 @@ export async function readOpenSpecCoverageMatrix(changeId, options = {}) {
     };
   }
 
-  const validation = validateCoverageShape(coverage);
-  const stale = await inspectCoverageStaleness(rootDir, coverage);
+  const validation = validateCoverageShape(coverage, normalized.changeId);
+  const stale = validation.ok
+    ? await inspectCoverageStaleness(rootDir, coverage, options)
+    : { stale: true, diagnostics: [] };
+  if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R3] coverage', validation.ok, stale.stale);
   const diagnostics = [...validation.diagnostics, ...stale.diagnostics];
   return {
     ok: validation.ok,
@@ -947,9 +951,18 @@ async function buildSourceRecords(rootDir, sources) {
   return records.sort((a, b) => naturalCompare(a.path, b.path));
 }
 
-async function inspectCoverageStaleness(rootDir, coverage) {
+async function inspectCoverageStaleness(rootDir, coverage, options) {
   const diagnostics = [];
   const sources = Array.isArray(coverage?.sources) ? coverage.sources : [];
+
+  const expectedPaths = await listCoverageSourcePaths(coverage.change_id, { ...options, rootDir });
+  const recorded = new Set(sources.map(source => source?.path));
+  for (const expected of expectedPaths) {
+    if (!recorded.has(expected)) {
+      diagnostics.push({ severity: 'warning', code: 'coverage-source-unrecorded',
+        message: `Coverage matrix does not include current source: ${expected}` });
+    }
+  }
 
   for (const source of sources) {
     const relativePath = source?.path;
@@ -991,7 +1004,7 @@ async function inspectCoverageStaleness(rootDir, coverage) {
   };
 }
 
-function validateCoverageShape(coverage) {
+function validateCoverageShape(coverage, changeId) {
   const diagnostics = [];
   if (coverage?.schema_version !== COVERAGE_SCHEMA_VERSION) {
     diagnostics.push({
@@ -1006,6 +1019,9 @@ function validateCoverageShape(coverage) {
       code: 'coverage-change-id-missing',
       message: 'Coverage matrix is missing change_id.',
     });
+  } else if (coverage.change_id !== changeId) {
+    diagnostics.push({ severity: 'error', code: 'coverage-change-id-mismatch',
+      message: 'Coverage matrix belongs to another change.' });
   }
   if (!Array.isArray(coverage?.requirements)) {
     diagnostics.push({

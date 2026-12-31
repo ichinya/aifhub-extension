@@ -17,6 +17,7 @@ export const PROMPT_REFERENCES = Object.freeze({
   'skills/shared/QUESTION-TOOL.md': ['skills/shared/references/question-tool/examples.md'],
 });
 export const PROMPT_SUPPORT = Object.freeze([
+  'skills/shared/CONTEXT7.md', 'skills/shared/TASK-DESIGN.md',
   'skills/shared/TOOLS.md', 'skills/shared/LANGUAGE-POLICY.md', 'skills/shared/TEST-QUALITY.md',
   'skills/shared/TASK-COORDINATION.md', 'skills/shared/ISOLATED-EXECUTION.md',
   'skills/shared/references/test-quality-examples.md',

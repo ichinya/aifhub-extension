@@ -1,12 +1,13 @@
 ## AIFHub OpenSpec-native Override
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this block before the upstream `aif-explore` body. When any rule below conflicts with the base skill text, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### Goal
 
@@ -16,9 +17,7 @@ Keep `/aif-explore` as a research-oriented command while making the extension aw
 
 Before resolving exploration inputs, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
-- If the config is missing, continue with Legacy AI Factory-only mode and state that no OpenSpec-native protocol was detected.
+- Apply the effective mode in `skills/shared/TOOLS.md` before path selection.
 
 ### Research profile and AI Factory version gate
 
@@ -49,7 +48,7 @@ Bounded diagnostics may contain only `mode`, resolved version and version `sourc
 
 After resolving the artifact mode, research profile, and any ultra version gate, but before the full research run or any write, map the request as a dependency-aware **design tree**.
 
-When independent fact-finding or a material interface comparison needs separate attention, read [research delegation and design alternatives](../../skills/shared/RESEARCH-DESIGN.md). Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Before brief confirmation, use only its bounded fact-finding path; design comparisons and full research must stay within the confirmed research brief. The coordinating parent owns dispatch and synthesis; delegated workers return their findings without writing artifacts or opening another interview. Small lookups retain the direct read-only path.
+When independent fact-finding or a material interface comparison needs separate attention, read research delegation and design alternatives. Resolve it from the installed extension at `.ai-factory/extensions/aifhub-extension/skills/shared/RESEARCH-DESIGN.md`. Before brief confirmation, use only its bounded fact-finding path; design comparisons and full research must stay within the confirmed research brief. The coordinating parent owns dispatch and synthesis; delegated workers return their findings without writing artifacts or opening another interview. Small lookups retain the direct read-only path.
 
 - Treat explicit decisions already present in the request or conversation as settled roots. Each unresolved user-owned decision is a node whose children are the decisions that depend on it.
 - The **frontier** is every unresolved decision whose prerequisites are settled. Ask the whole current frontier in one round, number each question, and include one concise recommended answer with its main rationale or tradeoff. Never ask a downstream question while one of its prerequisites remains open.
@@ -97,11 +96,9 @@ Pass-through diagnostics may contain only `asset`, `runtime`, `case`, bounded ga
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-explore` is research-oriented and must not create canonical OpenSpec change artifacts.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-explore` is research-oriented and must not create canonical OpenSpec change artifacts.
 
-Use shared vocabulary consistently: `OpenSpec-native mode`, `canonical OpenSpec change`, `active change`, `change-id`, `base specs`, `delta specs`, `generated rules`, `runtime state`, `QA evidence`, and `legacy AI Factory-only mode`.
-
-Before selecting or changing a capability, inventory accepted specs under `openspec/specs/**`, separately from active changes. Reuse each existing capability's exact path, including nested directories. Read relevant accepted specs in full, including scenarios, before deciding what is covered. If using the optional CLI, `openspec list --specs` inventories specs; plain `openspec list` inventories changes and cannot substitute for it. Filesystem discovery remains sufficient when the CLI is unavailable; this does not add Store selection or initialization authority.
+Apply the accepted spec inventory in `skills/shared/TOOLS.md` before capability selection.
 
 Allowed read context:
 
@@ -142,14 +139,8 @@ Optional Context7 context:
 
 - This provider-specific boundary applies only when `selected_tools` includes Context7, or when reading already reviewed Context7 notes that exist in an allowed context path.
 - Context7 is optional supporting documentation context for current library/API docs.
-- `/aif-explore` may recommend that the user run Context7 manually outside AIFHub command ownership only when the selection output allows Context7, with commands such as `npx ctx7 library <name> <query>` and `npx ctx7 docs <libraryId> <query>`, or user-installed equivalents `ctx7 library <name> <query>` and `ctx7 docs <libraryId> <query>`.
-- Missing Context7, missing Node.js runtime support, missing provider access, or missing reviewed notes is degraded context, not an exploration failure.
-- If the user already configured Context7 MCP, available tools may include `resolve-library-id` plus a docs retrieval tool named `get-library-docs` or `query-docs`; use them only as optional read-only documentation context.
-- Do not install `ctx7` or `@upstash/context7-mcp`, run `ctx7`, run `ctx7 setup`, add Context7 dependencies or manifest entries, add Context7 MCP templates to `extension.json`, mutate `.mcp.json`, `.cursor/mcp.json`, `.opencode.json`, agent rules, or agent skills, or start/register Context7 MCP automatically.
+- For Context7 first read `.ai-factory/extensions/aifhub-extension/skills/shared/CONTEXT7.md`.
 - Treat Context7 output as supporting context only; research conclusions must remain source-grounded in source files, canonical OpenSpec artifacts, generated rules, runtime state, QA evidence, or other direct repository evidence.
-- Reviewed project-wide Context7 notes belong under `.ai-factory/references/context7/`; reviewed change-scoped Context7 notes belong under `.ai-factory/state/<change-id>/context7/`.
-- Do not store raw Context7 output, MCP transcripts, API responses, setup output, or generated provider configuration under `openspec/changes/<change-id>/`, `openspec/specs/`, `.ai-factory/rules/generated/`, or `.ai-factory/qa/<change-id>/`.
-- Do not persist `CONTEXT7_API_KEY`, API keys, tokens, raw authorization headers, credential helper output, private provider diagnostics, private backend diagnostics, or unreviewed sensitive output in `.ai-factory/`, `openspec/`, docs, runtime state, QA evidence, generated rules, or Context7 reference copies.
 
 Canonical OpenSpec change files under an active change are only:
 
@@ -181,7 +172,8 @@ Response and next-step guidance:
 #### Advisory claim evidence check (opt-in, preview only)
 
 - OpenSpec-native only; legacy classic mode never runs this scan. This scan never replaces the Research Coherence Gate, its STOP semantics, or any required gate: a structural outcome (`exact_found`, `literal_match_out_of_context`, `not_found`, `source_unavailable`, `truncated`, `not_applicable`) is a diagnostic about one presented claim↔source pair only, and the semantic stage without a live provider reports an honest `not_run`.
-- Run the scan only when the user enabled it (`aifhub.claimEvidence.enabled: true`); never enable it automatically and skip it entirely without an explicit opt-in. Invoke only the installed command, without `--write` — this hook is a preview and writes nothing; persisting an observation is a separate authorized writer action (`ai-factory aifhub-claim-evidence-check --write`) taken only on an explicit user request:
+- Require explicit `aifhub.claimEvidence.enabled: true`. Never enable it automatically.
+- Preview without `--write`. Persist only on a separate explicit user request.
 
 ```bash
 ai-factory aifhub-claim-evidence-check --change <change-id> --enabled true --stdin --json
@@ -211,9 +203,7 @@ When OpenSpec-native mode is not enabled, preserve the extension's companion pla
 When running in Codex app/CLI:
 
 - The planning stage (`/aif-explore`, `/aif-plan full`, `/aif-improve`) should run in Codex Plan mode when structured clarifying questions are needed.
-- This skill may recommend Plan mode, but it does not attempt or promise to switch the Codex session mode. The user controls the mode.
-- In Codex Plan mode, use `request_user_input` only for 1-3 short questions.
-- In Codex Default mode, if a question is needed, ask it as plain text in the assistant message. Do not use `question(...)`, `questionnaire(...)`, or `request_user_input`.
-- If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions; do not fabricate unavailable tools or client actions.
-- In autonomous or subagent mode, do not ask interactive questions. Record assumptions and return blockers/open questions to the parent.
-- See `skills/shared/QUESTION-TOOL.md` for the full runtime question format mapping.
+- When the CLI or IDE runtime exposes a planning mode, the user controls the mode.
+- Follow `skills/shared/QUESTION-TOOL.md` and do not fabricate unavailable tools or client actions.
+- In Codex Default mode use an available question tool or plain text.
+- In autonomous or subagent mode return unresolved questions to the caller.

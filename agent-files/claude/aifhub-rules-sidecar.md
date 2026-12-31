@@ -30,7 +30,7 @@ Follow skills/shared/TOOLS.md: only when the entire tools mapping is absent, rea
 - Read `.ai-factory/rules/generated/openspec-rules-trace-<change-id>.json` and `.ai-factory/rules/generated/index.json` when present.
 - A generated-rule `FAIL` must cite trace-backed `source.path` and `source.requirement` from the trace JSON.
 - If trace JSON is missing or invalid, cap generated-rule findings at `WARN` and ask for `/aif-mode sync --change <change-id>`.
-- Then read `.ai-factory/RULES.md` and `.ai-factory/rules/base.md` when present.
+- Then read configured paths.rules_file (default .ai-factory/RULES.md), rules.base (default .ai-factory/rules/base.md) and relevant rules.<area>. Defaults apply only to absent keys. Canonical requirements govern generated guidance. Among project rules, rules.<area> overrides rules.base, which overrides paths.rules_file.
 - Do not require plan-local rules.
 - Do not regenerate generated rules; return `WARN` when they are missing, stale, or lack valid trace metadata.
 - Do not edit files.
@@ -45,11 +45,12 @@ Use this mode when OpenSpec-native mode is not enabled.
 - A current exact PASS receipt returns only `/aif-archive <entrypoint>`; every missing, stale, wrong, malformed, or non-pass receipt returns only `/aif-verify <entrypoint>`. Return the handoff only; do not execute it. This terminal routing precedes the normal rules-gate output contract.
 - Do not read plan-local rules from an ultra bundle and do not write bundle, companion, spec, status, QA, finalization, or receipt artifacts. Fail `ultra-invalid` and `collision` closed without classic fallback.
 - Only `classic-pair`, `classic-folder-only`, or an explicitly provided non-plan changed scope continues below. Review exactly one active classic legacy plan pair or one explicitly provided changed scope.
-- Read `.ai-factory/RULES.md`, `.ai-factory/rules/base.md`, the resolved `.ai-factory/plans/<plan-id>/rules.md`, and the current diff or changed files needed to verify compliance.
-- Apply rules in priority order: plan-local rules, then `.ai-factory/RULES.md`, then `.ai-factory/rules/base.md`.
+- Read the configured project, base and applicable area rules above plus the resolved `.ai-factory/plans/<plan-id>/rules.md`, and the current diff or changed files needed to verify compliance.
+- Apply plan-local rules first, then relevant area rules, base rules and project rules in that order.
 - Do not edit files.
 
 Rules:
+- Use /aif-fix for an implementation violation and /aif-rules for an ambiguous project rule. Reserve /aif-mode sync for missing, stale or invalid generated material.
 - Focus on material rule violations only; do not report generic style preferences.
 - Make the best bounded assessment from repo state without asking clarifying questions.
 - State clearly that this agent audits rule compliance and does not apply fixes.

@@ -1,6 +1,6 @@
 {
   "version": "1.8.3",
-  "released_at": "2026-12-28T14:17:25.215Z",
+  "released_at": "2026-12-29T14:20:11.851Z",
   "files": [
     {
       "path": "scripts/workflow-state-store.mjs",
@@ -8,7 +8,7 @@
     },
     {
       "path": "scripts/execution-state.mjs",
-      "sha256": "c283d2b07528fe2e4e2f52760ceec3baec1cd521c73b9145e510069d27dc985d"
+      "sha256": "164d4ee0481b5026820a4a360dccd194ca28a7db292e15bee888c5b8e750ae6f"
     },
     {
       "path": "scripts/execution-records.mjs",
@@ -36,11 +36,11 @@
     },
     {
       "path": "scripts/host-lifecycle.mjs",
-      "sha256": "3c064bcb7b73ca1300a2bb48d2e45e80522e319b0af256196c6c1ea531f883d6"
+      "sha256": "865ea0b92cdc7ef90aa1ebc9b257300d426cae3091cf889fea13a4570066acb5"
     },
     {
       "path": "scripts/host-lifecycle-store.mjs",
-      "sha256": "6c040e3e0f28583a048ed94b4610f7470378dc4cfd3fc767a93dbea6cb23e329"
+      "sha256": "7dfa832e2f0e597432af96bddcc48e31e5a8785554002f7088b4272cad5c9bac"
     }
   ]
 }

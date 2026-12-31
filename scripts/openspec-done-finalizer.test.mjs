@@ -1,5 +1,6 @@
 // openspec-done-finalizer.test.mjs - tests for OpenSpec done/finalization runtime
 import { afterEach, describe, it } from 'node:test';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 import assert from 'node:assert/strict';
 import { access, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -691,6 +692,62 @@ describe('OpenSpec done finalizer command', () => {
 });
 
 describe('OpenSpec done finalizer API', () => {
+  it('R1 blocks disabled archive actions before finalization or direct adapter calls', async () => {
+    const rootDir = await createTempRoot();
+    await createOpenSpecChange(rootDir);
+    await createRuntimeEvidence(rootDir);
+    await writeFixture(rootDir, '.ai-factory/config.yaml', 'aifhub:\n  openspec:\n    archiveOnDone: false\n');
+    let attempts = 0;
+    const options = passingFinalizerOptions(rootDir, {
+      archiveOpenSpecChange: async () => {
+        attempts++;
+        return archiveResult();
+      }
+    });
+    const final = await finalizeOpenSpecChange(options);
+    const direct = await archiveChangeWithOpenSpec('add-oauth', options);
+    assert.equal(attempts, 0);
+    assert.equal(final.readiness.blocking, true);
+    assert.equal(final.readiness.checks.archive_policy, 'fail');
+    assert.equal(final.ok, false);
+    assert.equal(final.archive.archived, false);
+    assert.equal(direct.archived, false);
+    assert.equal(direct.errors[0].code, 'archive-disabled-by-policy');
+    assert.equal(await pathExists(path.join(rootDir, 'openspec/changes/add-oauth/tasks.md')), true);
+    assert.equal(await pathExists(path.join(rootDir, '.ai-factory/qa/add-oauth/done.md')), false);
+  });
+
+  for (const [validation, code] of [
+    [null, 'verification-ambiguous'],
+    [{ ok: false }, 'verification-not-passed'],
+    [{ ok: true, changeId: 'other' }, 'verification-ambiguous'],
+    [{ ok: true, changeId: 'add-oauth' }, null],
+    [{ ok: true }, null]
+  ]) {
+    it('PR328-R3-agrees on stored validation ' + JSON.stringify(validation) + ' after a successful live check', async () => {
+      const rootDir = await createTempRoot();
+      await createOpenSpecChange(rootDir);
+      await createRuntimeEvidence(rootDir);
+      await writeFixture(rootDir, '.ai-factory/qa/add-oauth/verify.md', verificationEvidence().verify.content);
+      if (validation) {
+        await writeFixture(rootDir, '.ai-factory/qa/add-oauth/openspec-validation.json', JSON.stringify(validation));
+      }
+      const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+        readLatestVerificationEvidence: undefined
+      }));
+      assert.equal(result.readiness.checks.openspec_validate, 'pass');
+      assert.equal(result.readiness.checks.verify_gate, code ? 'fail' : 'pass');
+      assert.equal(result.readiness.blocking, Boolean(code));
+      assert.equal(result.ok, !code);
+      if (code) {
+        assert.ok(result.readiness.diagnostics.some(item => item.code === code));
+        const errors = result.errors.filter(item => item.code === code);
+        assert.equal(errors.length, 1);
+        assert.equal(errors[0].path, '.ai-factory/qa/add-oauth/verify.md');
+      }
+    });
+  }
+
   it('exports the required public functions', () => {
     for (const fn of [
       finalizeOpenSpecChange,
@@ -776,7 +833,7 @@ describe('OpenSpec done finalizer API', () => {
       })),
       ''
     ].join('\n'));
-    await writeFixture(rootDir, 'custom-qa/add-oauth/coverage.json', JSON.stringify(coverageMatrix(), null, 2));
+    await writeFixture(rootDir, 'custom-qa/add-oauth/coverage.json', JSON.stringify(coverageMatrix({ sources: await coverageSources(rootDir, 'add-oauth') }), null, 2));
     await createRuntimeEvidence(rootDir);
     await writeRulesGateEvidence(rootDir, 'add-oauth', 'pass', 'custom-qa');
 
@@ -1270,7 +1327,7 @@ describe('OpenSpec done finalizer API', () => {
     ]);
   });
 
-  it('archives a completed warn receipt and refreshes derived rules without a separate sync', async () => {
+  it('R4 archives a completed warn receipt and refreshes derived rules without a separate sync', async () => {
     const rootDir = await createTempRoot();
     await createOpenSpecChange(rootDir);
     await createOpenSpecChange(rootDir, 'sibling');
@@ -1293,6 +1350,11 @@ describe('OpenSpec done finalizer API', () => {
     assert.equal(result.ok, true);
     assert.equal(result.archive.archived, true);
     assert.equal(result.readiness.checks.verify_gate, 'warn');
+    assert.match(result.prSummary, /^- \/aif-verify: WARN$/m);
+    const done = await readFile(path.join(rootDir, '.ai-factory/qa/add-oauth/done.md'), 'utf8');
+    const summary = await readFile(path.join(rootDir, '.ai-factory/state/add-oauth/final-summary.md'), 'utf8');
+    assert.match(done, /## Verification gate\n\nWARN\n/);
+    for (const text of [done, summary]) assert.match(text, /^- \/aif-verify: WARN$/m);
     assert.equal(projectDoneFinalizerResult(result).generated_rules, 'current');
     const generated = path.join(rootDir, '.ai-factory', 'rules', 'generated');
     const index = await readJson(path.join(generated, 'index.json'));
@@ -1691,4 +1753,75 @@ describe('OpenSpec done finalizer API', () => {
       /M README\.md/
     );
   });
+});
+
+for (const failAt of [1, 2]) {
+  it('R1 audit blocks mandatory security failure on binding read ' + failAt, async () => {
+    const rootDir = await createTempRoot();
+    await createOpenSpecChange(rootDir);
+    await createRuntimeEvidence(rootDir);
+    let observations = 0, archived = 0;
+    const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+      evaluateQaManifest: async () => {
+        const failed = ++observations >= failAt;
+        return { enrolled: true, state: 'valid', code: 'qa-binding-valid', affected_checks: [],
+          gates: { security: { status: failed ? 'fail' : 'pass' } }, failed_required_gates: failed ? ['security'] : [] };
+      },
+      archiveOpenSpecChange: async () => { archived++; return archiveResult(); }
+    }));
+    assert.equal(archived, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.readiness.blocking, failAt === 1);
+    assert.ok(result.errors.some(e => e.code === 'required-gate-failed'));
+  });
+}
+
+for (const revoked of ['policy', 'security']) {
+  it('PR328-R2-blocks ' + revoked + ' revoked during pre-archive status', async () => {
+    const rootDir = await createTempRoot();
+    await createOpenSpecChange(rootDir);
+    await createRuntimeEvidence(rootDir);
+    let revokedAtStatus = false;
+    let archiveCalls = 0;
+    const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+      getOpenSpecStatus: async () => {
+        if (await pathExists(path.join(rootDir, '.ai-factory/qa/add-oauth/done-readiness.json'))) {
+          revokedAtStatus = true;
+          if (revoked === 'policy') {
+            await writeFixture(rootDir, '.ai-factory/config.yaml', 'aifhub:\n  openspec:\n    archiveOnDone: false\n');
+          }
+        }
+        return statusResult();
+      },
+      evaluateQaManifest: async () => {
+        const failed = revokedAtStatus && revoked === 'security';
+        return { enrolled: true, state: 'valid', code: 'qa-binding-valid', affected_checks: [],
+          gates: { security: { status: failed ? 'fail' : 'pass' } }, failed_required_gates: failed ? ['security'] : [] };
+      },
+      archiveOpenSpecChange: async () => { archiveCalls++; return archiveResult(); }
+    }));
+    assert.equal(revokedAtStatus, true);
+    assert.equal(archiveCalls, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.archive.archived, false);
+    assert.ok(result.errors.some(e => e.code === (revoked === 'policy' ? 'archive-disabled-by-policy' : 'required-gate-failed')));
+  });
+}
+
+it('PR328-R2-publishes archive evidence at the same change path used for admission', async () => {
+  const rootDir = await createTempRoot();
+  await createOpenSpecChange(rootDir);
+  await createRuntimeEvidence(rootDir);
+  const observed = [];
+  const result = await finalizeOpenSpecChange(passingFinalizerOptions(rootDir, {
+    evaluateQaManifest: async options => {
+      observed.push(options.qaDir);
+      return { enrolled: false };
+    }
+  }));
+  assert.equal(result.ok, true);
+  const qa = '.ai-factory/qa/add-oauth';
+  assert.equal(observed.at(-1), qa);
+  assert.equal(await pathExists(path.join(rootDir, qa, 'openspec-archive.json')), true);
+  assert.equal(await pathExists(path.join(rootDir, qa, 'add-oauth/openspec-archive.json')), false);
 });

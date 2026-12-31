@@ -1,12 +1,13 @@
 ## AIFHub Architecture Context Boundary
 
-Before choosing artifact paths or lifecycle instructions, read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` from the consumer project root. When working directly in a verified AIFHub source checkout, read `skills/shared/TOOLS.md` from that checkout's extension root.
+Read `.ai-factory/extensions/aifhub-extension/skills/shared/TOOLS.md` first.
+In a verified AIFHub source checkout use `skills/shared/TOOLS.md`.
 
 Apply this block before the upstream `aif-architecture` body. When any rule below conflicts with the upstream body, this block wins.
 
-Follow `skills/shared/LANGUAGE-POLICY.md` before producing user-facing responses or generated artifacts.
+Follow `skills/shared/LANGUAGE-POLICY.md` before writing.
 
-Resolve user-facing prose language in this order: use a usable non-empty `language.ui`; otherwise preserve the current conversation language for this response only; use English only when that language is indeterminate. This rule overrides downstream generic English defaults; do not infer from OS locale or persist the inferred choice. On that hard-English fallback, add exactly one concise setup hint only when the output contract permits human-readable prose, before any required final machine-readable block; never add it inside or after `aif-gate-result`, and never alter exact handoffs, fixed commands, paths, keys/enums, or machine-only output.
+The shared language policy overrides upstream UI defaults.
 
 ### Goal
 
@@ -18,8 +19,7 @@ Do not create or use an extension-owned `skills/aif-architecture/` directory. Th
 
 Before resolving architecture scope, read `.ai-factory/config.yaml` when it exists.
 
-- If the config contains `aifhub.tools.openspec: true`, use **OpenSpec-native mode**.
-- Otherwise, use **Legacy AI Factory-only mode**.
+- Apply the effective mode in `skills/shared/TOOLS.md` before path selection.
 - If the config is missing, continue with upstream defaults and state that no AIFHub artifact protocol was detected.
 
 Always respect upstream config resolution for:
@@ -40,7 +40,7 @@ Read applicable accepted architecture decisions. Revisit one only with new sourc
 
 ### OpenSpec-native mode
 
-When `.ai-factory/config.yaml` declares `aifhub.tools.openspec: true`, `/aif-architecture` still writes project-level AI Factory architecture context, not canonical OpenSpec lifecycle artifacts.
+When the effective mode is OpenSpec (for example, `aifhub.tools.openspec: true`), `/aif-architecture` still writes project-level AI Factory architecture context, not canonical OpenSpec lifecycle artifacts.
 
 Allowed writes are limited to:
 

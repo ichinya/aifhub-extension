@@ -158,6 +158,14 @@ export async function buildHandoffGateSummary(options = {}) {
       .filter(([, signal]) => typeof signal.content === 'string').map(([gate, signal]) => [gate, signal.content])) });
   if (binding.enrolled) {
     for (const gate of ['rules', 'review', 'security', 'verify']) {
+      const unpublished = REQUIRED_GATES_BY_STAGE[stage].includes(gate) && !binding.gates?.[gate];
+      if (unpublished && binding.state !== 'blocked' && !gateSignals[gate].issue) {
+        gateSignals[gate].issue = 'evidence-not-published';
+        if (gateResults[gate] === 'pass') gateResults[gate] = 'warn';
+        diagnostics.push({ code: 'evidence-not-published', severity: 'warning',
+          message: `Current QA publication omits ${gate}. Inspect the manifest, prepare a wave including ${gate}, record fresh evidence and publish against the current publication.` });
+      }
+      if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R2] publication', stage, gate, !unpublished);
       const affected = binding.state === 'blocked' || (binding.state === 'stale'
         && binding.affected_checks.some(id => binding.check_gates?.[id] === gate));
       if (affected) gateSignals[gate].issue = binding.state === 'stale' ? 'stale' : 'invalid';
@@ -474,6 +482,13 @@ function findRequiredEvidenceBlocker(changeId, stage, signals = {}) {
     const issue = signals[gate]?.issue ?? null;
     if (issue === null) {
       continue;
+    }
+
+    if (issue === 'evidence-not-published') {
+      // A read-only audit cannot enroll a missing gate. Inspect first so the
+      // owner can use the current publication ID and actual check definitions.
+      if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:R9] unpublished gate', gate);
+      return { gate, issue, suggestedNext: `ai-factory aifhub-qa-manifest inspect --change ${changeId} --json` };
     }
 
     if (['missing', 'unreadable', 'invalid', 'stale'].includes(issue)) {

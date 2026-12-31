@@ -102,7 +102,8 @@ it('AI Factory 2.22 offline core: AIFHub ownership, grouped compose, rollback, m
     const project = await create('shared');
     await fs.mkdir(path.join(project, '.agents'));
     const names = [...new Set(manifest.injections.map(i => i.target))];
-    assert.equal(names.length, 13);
+    assert.equal(names.length, 14);
+    assert.ok(names.includes('aif-security-checklist'));
     const config = { version: '2.22.0', agents: [agent('codex', '.agents/skills', names),
       agent('codex-app', '.agents/skills', names)], extensions: [] };
     const groups = await targets.resolveSkillTargets(project, config.agents, { select: false });

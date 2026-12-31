@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -253,4 +254,114 @@ it('reports an unavailable new initializer and registers lifecycle hooks only on
   assert.equal(f.calls.length, 0);
   assert.equal(f.processLike.exitCode, 1);
   assert.match(f.stderr.join(''), /post-update initialization failed/);
+});
+
+async function promptUpdateFixture(missing) {
+  const f = await fixture({ realChild: true });
+  const action = f.action('global');
+  await f.pre(action);
+  const scripts = path.dirname(f.script), installed = path.dirname(scripts);
+  for (const dir of ['injections', 'skills', 'agent-files']) {
+    await cp(new URL('../' + dir, import.meta.url), path.join(installed, dir), { recursive: true });
+  }
+  await mkdir(path.join(installed, 'docs'));
+  for (const name of ['workflow-mechanics.md', 'isolated-execution.md']) {
+    await cp(new URL('../docs/' + name, import.meta.url), path.join(installed, 'docs', name));
+  }
+  for (const name of await readdir(new URL('./', import.meta.url))) {
+    if (name.endsWith('.mjs') && !name.endsWith('.test.mjs')) {
+      await cp(new URL(name, import.meta.url), path.join(scripts, name));
+    }
+  }
+  const graph = path.join(scripts, 'prompt-reference-graph.mjs');
+  const required = 'docs/next-contract.md';
+  await writeFile(graph, (await readFile(graph, 'utf8')).replace("'docs/workflow-mechanics.md'", "'docs/next-contract.md', 'docs/workflow-mechanics.md'"));
+  if (!missing) await writeFile(path.join(installed, required), '# New contract\n');
+  await writeFile(path.join(installed, 'extension.json'), JSON.stringify({ skills: ['skills/aif-mode'] }));
+  await writeFile(path.join(f.root, '.ai-factory.json'), JSON.stringify({
+    agents: [{ id: 'codex', installedSkills: [] }], extensions: [{ name: 'aifhub-extension' }]
+  }));
+  await mkdir(path.join(f.root, '.codex/agents'), { recursive: true });
+  await cp(path.join(installed, 'skills/aif-mode'), path.join(f.root, '.codex/skills/aif-mode'), { recursive: true });
+  const compositions = path.join(f.root, '.ai-factory/state/demo/compositions');
+  await mkdir(compositions, { recursive: true });
+  await writeFile(f.script, "import { appendFile } from 'node:fs/promises'; await appendFile('init-count', '1');");
+  return { f, action, scripts, installed, required, compositions };
+}
+
+for (const missing of [false, true]) it('R8 audit reloads installed support graph, new document missing=' + missing, async () => {
+  const { f, action, scripts, required, compositions } = await promptUpdateFixture(missing);
+  await f.post(action);
+  const count = path.join(f.root, 'init-count');
+  if (missing) {
+    assert.equal(f.processLike.exitCode, 1);
+    await assert.rejects(readFile(count), { code: 'ENOENT' });
+    // The hook inherits the real child's stderr, outside the processLike capture.
+    const child = spawnSync(process.execPath, [path.join(scripts, 'post-update-prompts.mjs'), 'validate'], {
+      cwd: f.root, encoding: 'utf8', env: { ...process.env, LOG_LEVEL: 'debug' }
+    });
+    assert.equal(child.status, 1);
+    assert.equal(child.stderr, 'ENOENT .ai-factory/extensions/aifhub-extension/docs/next-contract.md\n');
+    return;
+  }
+  assert.equal(f.processLike.exitCode ?? 0, 0, f.stderr.join(''));
+  assert.equal(await readFile(count, 'utf8'), '1');
+  const baseline = JSON.parse(await readFile(path.join(f.root, '.ai-factory/state/prompt-assets-baseline.json'), 'utf8'));
+  assert.ok(baseline.files.some(file => file.path.endsWith('/' + required)));
+  const fresh = await import(pathToFileURL(path.join(scripts, 'instruction-composition.mjs')));
+  const expected = await fresh.buildCompositionBaseline(f.root);
+  assert.ok(expected.digest);
+  assert.deepEqual(await readdir(path.join(compositions, 'indexes')), [expected.digest + '.json']);
+});
+
+for (const variant of ['legacy', 'legacy-incomplete', 'modern-incomplete']) {
+  it('PR328-R6-authenticates incoming prompt support without runner: ' + variant, async () => {
+    const { f, action, installed, scripts, required, compositions } = await promptUpdateFixture(variant === 'legacy-incomplete');
+    await rm(path.join(scripts, 'post-update-prompts.mjs'));
+    await mkdir(path.join(installed, 'commands'), { recursive: true });
+    const hook = path.join(installed, 'commands/post-update-init.mjs');
+    if (variant === 'modern-incomplete') {
+      await cp(new URL('../commands/post-update-init.mjs', import.meta.url), hook);
+    } else {
+      await writeFile(hook, [
+        "import { preservePromptAssets, finishPromptPreservation, validateInstalledPromptAssets, recordPromptBaseline } from '../scripts/prompt-assets.mjs';",
+        "import { rebaseCompositions } from '../scripts/instruction-composition.mjs';",
+        'async function afterUpdate(state) {',
+        '  await validateInstalledPromptAssets(state.rootDir);',
+        '  await recordPromptBaseline(state.rootDir);',
+        '  await rebaseCompositions(state.rootDir);',
+        '}'
+      ].join('\n'));
+    }
+    await f.post(action);
+    const count = path.join(f.root, 'init-count');
+    const baseline = path.join(f.root, '.ai-factory/state/prompt-assets-baseline.json');
+    if (variant !== 'legacy') {
+      assert.equal(f.processLike.exitCode, 1);
+      await assert.rejects(readFile(count), { code: 'ENOENT' });
+      await assert.rejects(readFile(baseline), { code: 'ENOENT' });
+      return;
+    }
+    assert.equal(f.processLike.exitCode ?? 0, 0, f.stderr.join(''));
+    assert.equal(await readFile(count, 'utf8'), '1');
+    assert.ok(JSON.parse(await readFile(baseline, 'utf8')).files.some(file => file.path.endsWith('/' + required)));
+    const incoming = await import(pathToFileURL(path.join(scripts, 'instruction-composition.mjs')));
+    const expected = await incoming.buildCompositionBaseline(f.root);
+    assert.deepEqual(await readdir(path.join(compositions, 'indexes')), [expected.digest + '.json']);
+  });
+}
+
+it('PR328-R13-debug stderr excludes nested prompt progress on success and failure', async () => {
+  const { f, scripts } = await promptUpdateFixture(false);
+  const validate = () => spawnSync(process.execPath, [path.join(scripts, 'post-update-prompts.mjs'), 'validate'], {
+    cwd: f.root, encoding: 'utf8', env: { ...process.env, LOG_LEVEL: 'debug' }
+  });
+  const valid = validate();
+  assert.equal(valid.status, 0);
+  assert.equal(valid.stderr, '');
+  assert.match(valid.stdout, /complete validate/);
+  await rm(path.join(f.root, '.codex/skills/aif-mode/SKILL.md'));
+  const invalid = validate();
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stderr, 'PROMPT_PHASE_FAILED\n');
 });

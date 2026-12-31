@@ -5,6 +5,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { coverageSources } from './fixtures/coverage-sources.mjs';
 
 import {
   validateOpenSpecArtifactContract
@@ -157,6 +158,23 @@ function cleanGitStatus() {
   };
 }
 
+async function prepareCoverageSources(rootDir, changeId) {
+  const file = path.join(rootDir, '.ai-factory', 'qa', changeId, 'coverage.json');
+  const debug = process.env.LOG_LEVEL === 'debug';
+  if (debug) console.error('[FIX:R3] preparing fixture coverage', changeId);
+  try {
+    const matrix = JSON.parse(await readFile(file, 'utf8'));
+    // Hash the merged fixture, preserving explicit source lists and stale snapshots.
+    if (matrix.stale !== false || !Array.isArray(matrix.sources) || matrix.sources.length) return;
+    matrix.sources = await coverageSources(rootDir, changeId);
+    await writeFile(file, JSON.stringify(matrix, null, 2) + '\n');
+    if (debug) console.error('[FIX:R3] recorded fixture sources', matrix.sources.length);
+  } catch (error) {
+    if (debug) console.error('[FIX:R3] fixture coverage failed', error.code ?? error.name);
+    throw error;
+  }
+}
+
 async function prepareGeneratedRules(rootDir, fixtureName, changeId) {
   const result = await compileOpenSpecRules(changeId, {
     rootDir,
@@ -297,6 +315,9 @@ describe('OpenSpec validation fixtures', () => {
       const expected = await readExpected(fixtureName);
       const rootDir = await copyFixture(fixtureName);
       const changeId = expected.change_id;
+      if (expected.coverage_matrix.exists && expected.coverage_matrix.stale === false) {
+        await prepareCoverageSources(rootDir, changeId);
+      }
       await prepareGeneratedRules(rootDir, fixtureName, changeId);
 
       const artifactContract = await validateOpenSpecArtifactContract({

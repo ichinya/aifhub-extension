@@ -48,6 +48,7 @@ import {
 import {
   readOpenSpecSkipSpecsMarker
 } from './openspec-change-metadata.mjs';
+import { parseSimpleYaml as parseYaml } from './simple-yaml.mjs';
 import {
   readOpenSpecRulesGateEvidence,
   resolveOpenSpecPolicy,
@@ -1993,42 +1994,10 @@ function resolveMode(config) {
 }
 
 export function parseSimpleYaml(raw) {
-  const root = {};
-  const stack = [{ indent: -1, value: root }];
-
-  for (const rawLine of String(raw ?? '').split(/\r?\n/)) {
-    if (!rawLine.trim() || rawLine.trimStart().startsWith('#')) {
-      continue;
-    }
-
-    const match = rawLine.match(/^(\s*)([A-Za-z0-9_-]+):(?:\s*(.*?))?\s*$/);
-    if (!match) {
-      continue;
-    }
-
-    const indent = match[1].length;
-    const key = match[2];
-    const rawValue = match[3] ?? '';
-
-    while (stack.length > 1 && indent <= stack.at(-1).indent) {
-      stack.pop();
-    }
-
-    const parent = stack.at(-1).value;
-
-    if (rawValue.length === 0) {
-      parent[key] = {};
-      stack.push({ indent, value: parent[key] });
-    } else {
-      parent[key] = parseScalar(rawValue);
-    }
-  }
-
-  return root;
+  return parseYaml(raw, { mappingsOnly: true, parseValue: parseScalar });
 }
 
-function parseScalar(value) {
-  const trimmed = String(value).replace(/\s+#.*$/, '').trim();
+function parseScalar(trimmed) {
 
   if (trimmed === 'true') {
     return true;

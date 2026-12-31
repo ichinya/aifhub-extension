@@ -6,14 +6,14 @@
 
 Different agents use different interaction tools:
 
-- Codex Default mode: no form tool. Ask a short plain-text question in the assistant message.
+- Codex Default mode: use an available host question tool or a short plain-text question when none is exposed.
 - Codex Plan mode: use `request_user_input` only after the user has already switched the session into Plan mode, and keep it to 1-3 short questions.
 - Claude Code / Kilo CLI / OpenCode: use `question(questions: [...])`.
 - pi: use `question(...)` for one question and `questionnaire(...)` for multiple questions.
 
 For Codex planning and refinement flows, prompts may recommend Plan mode, but they cannot switch the client mode automatically.
 
-If another CLI or IDE runtime exposes a planning mode, use that available planning-mode mechanism for structured planning questions. Do not fabricate unavailable tools or client actions; when a planning mode or question tool is unavailable, ask plain text or record assumptions according to the runtime.
+Use a planning-mode form only when the runtime exposes it in the current mode. An independent host question tool may be available outside that mode. With neither capability, use plain text or record assumptions according to the runtime.
 
 If you are writing or updating a skill, pick the format that matches the runtime instead of copying examples from another agent.
 
@@ -23,11 +23,9 @@ If you are writing or updating a skill, pick the format that matches the runtime
 
 ### Default Mode
 
-Codex cannot render a question form in Default mode. Do not fake a `question(...)` block there.
+The built-in `request_user_input` form requires Plan mode. Default mode may expose a separate host question tool. Follow the actual client capability and its schema.
 
-If the Codex session is still in Default mode during planning or refinement, continue with plain-text questions or record assumptions instead of emitting a form call.
-
-Use a short plain-text question in the assistant message instead.
+If the host has no question tool, ask briefly in plain text. Autonomous workers return unresolved decisions to the coordinator. Keep already authorized work moving without another prompt.
 
 Example:
 
@@ -213,7 +211,7 @@ Open questions (parent to resolve):
 If a question UI does not render:
 
 1. Check the runtime first.
-   - Codex Default mode: ask plain text.
+   - Codex Default mode: use an exposed host question tool or plain text.
    - Codex Plan mode: use `request_user_input`.
    - Claude Code / Kilo CLI / OpenCode: use `question(questions: [...])`.
    - pi: use `question(...)` or `questionnaire(...)`.

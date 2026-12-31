@@ -44,10 +44,12 @@ describe('OpenSpec 1.15 cumulative reviewed baseline', () => {
   });
 
   it('keeps authoring guidance aligned with the exact upstream metadata and strict boundaries', async () => {
+    const guidance = await repo('skills/shared/TASK-DESIGN.md');
     for (const skill of ['aif-plan', 'aif-improve']) {
       const prompt = await repo(`injections/core/${skill}-plan-folder.md`);
-      for (const phrase of ['500 characters', 'MODIFIED', 'skip_design', 'preserve user metadata', 'durable requirement/scenario names']) assert.ok(prompt.includes(phrase), `${skill}: ${phrase}`);
+      assert.ok(prompt.includes('OpenSpec strict validation in `skills/shared/TASK-DESIGN.md`'), skill);
     }
+    for (const phrase of ['500 characters', 'MODIFIED', 'skip_design', 'preserve user metadata', 'durable requirement/scenario names']) assert.ok(guidance.includes(phrase), phrase);
     // This checks the source-derived known-key contract, not upstream validation.
     // Actual metadata acceptance is established only by checksum-bound live fixtures.
     const knownKeys = ['schema', 'created', 'goal', 'affected_areas', 'initiative', 'skip_specs', 'retire_capabilities'];

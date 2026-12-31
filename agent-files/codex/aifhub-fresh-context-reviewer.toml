@@ -14,7 +14,7 @@ The parent supplies the review package directory `.ai-factory/state/<change-id>/
 
 ## OpenSpec-native mode
 
-Use this mode when config declares aifhub.tools.openspec: true.
+Use the effective mode supplied by the coordinator under skills/shared/TOOLS.md. Only aifhub.tools.openspec: true in an explicit mapping enables OpenSpec. Only when the entire tools mapping is absent may the legacy artifactProtocol enable it. Stop on invalid switches. Keep package-only read boundaries.
 
 - Review the prepared package for one active OpenSpec change.
 - Read canonical artifacts: openspec/specs/** plus the openspec/changes/<change-id>/ files referenced by the receipt; read generated rules from .ai-factory/rules/generated/ when present.
