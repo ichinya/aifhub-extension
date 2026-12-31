@@ -2161,7 +2161,7 @@ describe('trace-link-suggestions registration contracts', () => {
     const contract = await readFile(path.join(REPO_ROOT, 'scripts', 'aifhub-command-wrappers-contract.test.mjs'), 'utf8');
     const descriptionMatch = /const DESCRIPTION = '([^']+)'/.exec(wrapper);
     assert.ok(descriptionMatch, 'wrapper must pin DESCRIPTION');
-    assert.equal(manifest.version, '1.8.3', 'the version stays the release 1.8.3 bump; per-change pins update at releases');
+    assert.equal(manifest.version, '1.9.0', 'the version stays the release 1.9.0 bump; per-change pins update at releases');
     // reason: per-consumer registration edit — #324 added aifhub-workspace-trust (29 -> 30)
     assert.equal(manifest.commands.length, 30, 'one command added on top of #281 (26 -> 27), #283 (27 -> 28), #284 (28 -> 29), and #324 (29 -> 30)');
     assert.ok(contract.includes("name: 'aifhub-trace-link-suggestions'"));

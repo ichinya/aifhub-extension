@@ -4,18 +4,30 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.0] - 2026-12-31
 
-### Изменено
-- Расширение проверено со схемой AI Factory 2.25.0. Добавлены цели v224 и v225 для проверки установки и обновлений в Codex.
-- Адаптер поддерживает OpenSpec 2.4.2. Для более старых совместимых версий рекомендация обновления не блокирует работу. Проверки архивации выполняются на временных проектах.
+**После обновления.** Изменился состав модулей расширения и значение `modules_digest`. Заново подготовьте манифест QA и повторите проверки, привязанные к прежнему значению.
 
 ### Добавлено
-- WorkspaceTrustGate (#324): dependency-free read-only инспектор native agent/IDE configuration с bounded FD/TOCTOU чтением, closed inventory/decision/consumption schemas, разделением executable triggers и instruction-only sources, внешне привязанным approval без второго local store, strict/advisory профилями, честной квалификацией interactive/headless/SDK/restart/live-reload enforcement без hidden trust confirmation, externally verified helper custody, byte-exact OpenCode V1/V2 hashing, invalidation по referenced script/local/parent/precedence/branch/head drift, redacted atomic receipts в изолированном `workspace-trust` QA namespace и opt-in интеграцией execution/delivery/isolation без изменения unopted workflow; добавлена 30-я wrapper-команда `aifhub-workspace-trust` и руководство [Workspace Trust Gate](docs/workspace-trust-gate.md). Состав модулей изменился, поэтому изменится и `modules_digest`. После обновления заново подготовьте манифест QA и повторите проверки, привязанные к прежнему значению.
-- Consumer-smoke стенд и матрица совместимости OpenCode V1 `1.19.6` / V2 `2.4.5` для неизменённой поставки AIFHub `1.8.3` (`4c1c4ec5ca73d8cfcdd5f6285eb50b0e89ca5541`) и AI Factory `2.23.0` на Windows x64 (#208): `scripts/opencode-consumer/` на чистом ESM Node.js 18+ (`smoke.mjs` с режимами `install`, `discovery`, `session`, `permissions`, `lsp`, `gates`, `all`, `discovery.mjs`, `local-provider.mjs`, `session.mjs`, `permissions.mjs`, `lsp.mjs`, `gates.mjs`, `evidence.mjs --check-matrix`, автономные unit-тесты `smoke.test.mjs` и `evidence.test.mjs`), тест независимой блокировки отсутствующих/устаревших `verify` и `rules` в `scripts/openspec-done-readiness.test.mjs` и версионированная матрица [`docs/opencode-consumer-compatibility.md`](docs/opencode-consumer-compatibility.md) (полный прогон `run-KqnDfZ/result.json`, SHA-256 `42b42e2e9ea544e65cab276b839d79b87f4cef13d9717851c4499a558a05db8a`, включая проверку `nodeModulesTreeSha256` для `ai-factory/node_modules`; `15` строк `supported_tested`, `1` строка `unsupported` — диагностика LSP в OpenCode V2 `2.4.5` отсутствует в API, каталоге и Code Mode при принятом `lsp` в `opencode debug config`).
+- Команда `ai-factory aifhub-workspace-trust` проверяет конфигурацию агентов и IDE перед запуском. Она отличает исполняемые команды от текстовых инструкций и не запускает найденные программы. Проверка подключается по выбору владельца проекта. В строгом режиме подтверждение поступает от внешней системы. См. [Workspace Trust Gate](docs/workspace-trust-gate.md) (#324, #326).
+- Команда `aifhub-plan-context task` показывает контекст одной задачи OpenSpec. Через `aifhub-plan-context hypothesis bind` и `status` можно [закрепить ревизию гипотезы и проверить её актуальность](docs/hypothesis-workflow.md) (#316, #318).
+- Перед реализацией `aifhub-session-brief prepare` проверяет и при необходимости обновляет SessionBrief. Для одиночной задачи `implement` с пустым `scope` можно сохранить результаты проверки без права менять файлы проекта.
+- [Миграция конфигурации](docs/usage.md#config-migration) показывает план переноса с `aifhub.artifactProtocol` на `aifhub.tools`. Применение требует идентификатор проверенной ревизии.
+- Добавлены стенд на Node.js 18+ и [матрица совместимости OpenCode](docs/opencode-consumer-compatibility.md) (#208, #325). На Windows x64 проверены OpenCode V1 `1.19.6` и V2 `2.4.5` с AI Factory `2.23.0` и AIFHub `1.8.3` (`4c1c4ec`). Из 16 сценариев подтверждены 15. Диагностика LSP в OpenCode V2 `2.4.5` недоступна.
+
+### Изменено
+- Расширение проверено со схемой AI Factory 2.25.0. Добавлены цели v224 и v225 для проверки установки и обновлений в Codex (#327).
+- Адаптер поддерживает OpenSpec 2.4.2. Для более старых совместимых версий рекомендация обновления не блокирует работу. Проверки архивации выполняются на временных проектах (#317, #321, #327).
+- При создании снимков рабочего дерева большие файлы хешируются по частям (#322).
+
+### Исправлено
+- Перед архивацией повторно проверяются политика проекта и обязательные результаты QA. Отчёт для другого изменения отклоняется. После архивации обновляются сгенерированные правила (#328).
+- Исправлено чтение YAML с BOM, многострочными строками и элементами списков. Уточнены проверки отступов и выбор провайдеров при явно заданном `aifhub.tools` (#328).
+- При обновлении учитываются выбранные навыки и зарегистрированные ссылки. После аварийного завершения локального процесса можно восстановить блокировку дорожной карты. Блокировки работающих процессов сохраняются (#328).
+- На Windows исправлена обработка идентификаторов файлов NTFS. Тест перезаписи файла того же размера теперь явно задаёт разные метки времени (#328).
 
 ### Удалено
-- Все 18 отслеживаемых Python-файлов репозитория: 10 модулей `scripts/opencode-consumer/*.py` переписаны на ESM Node.js 18+ (`.mjs`); 8 ранее существовавших исследовательских/бенчмарк-файлов (`docs/agent-plugins-research/probes/{dependencies,frontmatter,verify-remediation,verify-remediation.test}.py`, `docs/runtime-research/prime-agent/kernel-probe.py`, `docs/token-providers-research/rtk/probe.py`, `scripts/rtk-ai-tester-multi/checks.py`, `scripts/t-search-ab-adapter.py`) удалены без замены.
+- Удалены 18 Python-файлов. Десять модулей стенда `scripts/opencode-consumer/` перенесены на ESM Node.js, восемь исследовательских скриптов и бенчмарков удалены без замены (#325).
 
 ## [1.8.3] - 2026-11-22
 
