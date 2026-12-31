@@ -5,7 +5,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -337,16 +337,27 @@ describe('WorkspaceTrustGate bounded filesystem reader', () => {
   it('detects post-open same-size modification as a TOCTOU race', async () => {
     const root = await tempRoot('aif-wtg-toctou-');
     const filename = path.join(root, 'race.txt');
+    // Consecutive writes can share a filesystem timestamp on Windows.
+    const originalTime = new Date('2020-01-01T00:00:00Z');
+    const changedTime = new Date('2020-01-02T00:00:00Z');
     await writeFile(filename, 'aaaaaaaa\n', 'utf8');
+    await utimes(filename, originalTime, originalTime);
+    const before = await stat(filename, { bigint: true });
     const read = await readBoundedConfig(root, 'race.txt', {
       _testHooks: {
         afterOpen: async () => {
           await writeFile(filename, 'bbbbbbbb\n', 'utf8');
+          await utimes(filename, originalTime, changedTime);
+          const after = await stat(filename, { bigint: true });
+          assert.equal(after.size, before.size);
+          assert.notEqual(after.mtimeNs, before.mtimeNs);
         },
       },
     });
+    if (process.env.LOG_LEVEL === 'debug') console.error('[FIX:CI-328-WIN20] read accepted', read.ok);
     assert.equal(read.ok, false);
     assert.equal(read.code, 'unsafe');
+    assert.equal(read.data, null);
     assert.match(read.reason, /^toctou-/);
   });
 });
